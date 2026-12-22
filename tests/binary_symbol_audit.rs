@@ -19,9 +19,9 @@ use rt_autodiff::{CartPole, NeuralCartPole, POLICY_PARAMS, PlanarQuadrotor, Stac
 
 #[autodiff_reverse(naive_loop_vjp, Const, Duplicated, Const, Const, Const, Active)]
 #[inline(never)]
-fn naive_fixed_loop_primal(
+fn naive_dynamic_loop_primal(
     x0: &CartPoleState,
-    controls: &[f64; 32],
+    controls: &[f64],
     target: &CartPoleState,
     dt: f64,
     p: &CartPoleParams,
@@ -29,7 +29,7 @@ fn naive_fixed_loop_primal(
     let mut s = *x0;
     let mut cost = 0.0;
     let mut i = 0;
-    while i < 32 {
+    while i < controls.len() {
         let u = controls[i];
         s = cart_pole_rk4_step(&s, u, dt, p);
         let dx = s[0] - target[0];
@@ -42,7 +42,7 @@ fn naive_fixed_loop_primal(
 
 #[test]
 fn binary_disassembly_proves_zero_malloc_in_rt_autodiff_kernels() {
-    // Ensure all three symbols are linked into the test binary.
+    // Ensure all kernels are linked into the test binary.
     let cp = CartPole::default();
     let x0_cp = [0.1, 0.0, 0.15, 0.0];
     let u_cp = [[0.0]; 32];
@@ -74,11 +74,12 @@ fn binary_disassembly_proves_zero_malloc_in_rt_autodiff_kernels() {
     let mut g_theta = [0.0f64; POLICY_PARAMS];
     let _ = black_box(ncp.bptt_revolve::<32, 6>(&x0_cp, &theta, 0.02, &mut g_theta));
 
-    let mut g_naive = [0.0f64; 32];
+    let u_naive = [0.0f64; 64];
+    let mut g_naive = [0.0f64; 64];
     let _ = black_box(naive_loop_vjp(
         &x0_cp,
-        &[0.0; 32],
-        &mut g_naive,
+        black_box(&u_naive[..]),
+        black_box(&mut g_naive[..]),
         &cp.target,
         0.02,
         &cp.params,
@@ -87,20 +88,21 @@ fn binary_disassembly_proves_zero_malloc_in_rt_autodiff_kernels() {
 
     let exe = std::env::current_exe().expect("current_exe");
 
-    // 1. Assert naive fixed-loop Enzyme reverse AD emits hidden libc _malloc/_free.
-    let naive_audits = audit_binary_symbols(&exe, "naive_fixed_loop_primal")
-        .expect("audit naive_fixed_loop_primal");
+    // 1. Assert naive loop Enzyme reverse AD emits hidden libc malloc/free on all platforms.
+    let naive_audits = audit_binary_symbols(&exe, "naive_dynamic_loop_primal")
+        .expect("audit naive_dynamic_loop_primal");
     assert!(
         !naive_audits.is_empty(),
-        "expected naive_fixed_loop_primal diffe symbol in test binary"
+        "expected naive_dynamic_loop_primal diffe symbol in test binary"
     );
     let naive_diffe = naive_audits
         .iter()
         .find(|a| a.symbol.contains("diffe_"))
-        .expect("expected _diffe_ symbol for naive_fixed_loop_primal");
+        .expect("expected _diffe_ symbol for naive_dynamic_loop_primal");
+    println!("Naive Enzyme audit: {naive_diffe:?}");
     assert!(
         naive_diffe.malloc_calls > 0 && naive_diffe.free_calls > 0,
-        "expected Enzyme to emit libc _malloc/_free on naive fixed loop, got: {naive_diffe:?}"
+        "expected Enzyme to emit libc malloc/free on naive loop, got: {naive_diffe:?}"
     );
 
     // 2. Assert rt-autodiff step-VJP kernels have ZERO _malloc, ZERO _free, ZERO __rust_alloc!
@@ -115,6 +117,7 @@ fn binary_disassembly_proves_zero_malloc_in_rt_autodiff_kernels() {
             "expected symbol matching {sym_pat} in test binary"
         );
         for a in audits {
+            println!("rt-autodiff audit: {a:?}");
             assert!(
                 a.is_heap_free(),
                 "rt-autodiff kernel {} MUST be 100% heap-free in machine code! Got: {:?}",

@@ -302,10 +302,15 @@ pub fn audit_binary_symbols(
                 }
             }
 
-            // Detect ARM64 `bl` or x86_64 `call` / `callq` independent of tab/space formatting
-            let is_call = trimmed
-                .split_whitespace()
-                .any(|tok| tok == "bl" || tok == "call" || tok == "callq");
+            // Detect ARM64 `bl`/`b` or x86_64 `call`/`callq`/`jmp`/`jmpq` (for tail-called `free`)
+            let is_call = trimmed.split_whitespace().any(|tok| {
+                tok == "bl"
+                    || tok == "call"
+                    || tok == "callq"
+                    || tok == "jmp"
+                    || tok == "jmpq"
+                    || tok == "b"
+            });
             if !is_call {
                 continue;
             }

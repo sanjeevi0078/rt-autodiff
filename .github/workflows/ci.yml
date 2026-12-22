@@ -34,11 +34,18 @@ jobs:
         env:
           RUSTFLAGS: "-Zautodiff=Enable"
         run: cargo +nightly test --release --features autodiff --lib --tests -- --nocapture
-      - name: Verify bare-metal aarch64-unknown-none ELF links cleanly
+      - name: Verify bare-metal aarch64-unknown-none ELF links cleanly (and naive fixed loop fails on malloc)
         working-directory: baremetal_proof
         env:
           RUSTFLAGS: "-Zautodiff=Enable"
-        run: cargo +nightly build --release --target aarch64-unknown-none --bin rt_clean
+        run: |
+          cargo +nightly build --release --target aarch64-unknown-none --bin rt_clean
+          if cargo +nightly build --release --target aarch64-unknown-none --bin naive_fails 2>naive_err.txt; then
+            echo "Expected naive_fails to fail bare-metal linking on undefined malloc!"
+            exit 1
+          fi
+          grep -q "undefined symbol: malloc" naive_err.txt
+          echo "Confirmed: naive_fails hits undefined symbol: malloc while rt_clean links cleanly!"
       - name: Verify paper Pareto & neural BPTT example compiles
         env:
           RUSTFLAGS: "-Zautodiff=Enable,NoTT"
