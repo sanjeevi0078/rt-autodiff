@@ -1,5 +1,7 @@
 # `rt-autodiff`
 
+[![Crates.io](https://img.shields.io/crates/v/rt-autodiff.svg)](https://crates.io/crates/rt-autodiff)
+[![Docs.rs](https://docs.rs/rt-autodiff/badge.svg)](https://docs.rs/rt-autodiff)
 [![CI](https://github.com/sanjeevi0078/rt-autodiff/actions/workflows/ci.yml/badge.svg)](https://github.com/sanjeevi0078/rt-autodiff/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-teal.svg)](#license)
 
