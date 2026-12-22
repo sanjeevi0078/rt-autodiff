@@ -6,7 +6,6 @@ authors = ["Sanjeevi Uthchav <sanjeevi0078@users.noreply.github.com>"]
 description = "Provably zero-allocation, #![no_std] compiler-level reverse-mode autodiff (std::autodiff / Revolve) and real-time MPC for robotics and control"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/sanjeevi0078/rt-autodiff"
-homepage = "https://github.com/sanjeevi0078/rt-autodiff"
 readme = "README.md"
 keywords = ["autodiff", "no-std", "robotics", "mpc", "real-time"]
 categories = ["no-std", "science::robotics", "algorithms", "embedded"]

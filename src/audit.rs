@@ -238,14 +238,27 @@ pub fn audit_binary_symbols(
     }
 
     // 3. Disassemble each matched symbol and classify every `bl`/`call` instruction.
+    //    Apple/LLVM `objdump` uses `--disassemble-symbols=<sym>`, whereas GNU binutils
+    //    `objdump` on Linux uses `--disassemble=<sym>`.
     let mut reports = Vec::with_capacity(matched_syms.len());
     for sym in matched_syms {
+        let disasm_flag = if cfg!(target_os = "macos") {
+            format!("--disassemble-symbols={sym}")
+        } else {
+            format!("--disassemble={sym}")
+        };
         let obj_out = Command::new("objdump")
             .arg("-d")
-            .arg(format!("--disassemble-symbols={sym}"))
+            .arg(&disasm_flag)
             .arg(binary_path)
             .output()
             .map_err(|e| format!("failed to run objdump: {e}"))?;
+        if !obj_out.status.success() {
+            return Err(format!(
+                "objdump failed for {sym}: {}",
+                String::from_utf8_lossy(&obj_out.stderr)
+            ));
+        }
         let disasm = String::from_utf8_lossy(&obj_out.stdout);
 
         let mut malloc_calls = 0usize;
@@ -256,8 +269,8 @@ pub fn audit_binary_symbols(
 
         for line in disasm.lines() {
             let trimmed = line.trim();
-            // Capture ARM64 stack frame subtraction `sub sp, sp, #0x...`
-            if stack_frame_bytes.is_none() && trimmed.contains("sub\tsp, sp, #") {
+            // Capture ARM64 (`sub sp, sp, #0x...`) or x86_64 (`sub $0x...,%rsp`) stack frames
+            if stack_frame_bytes.is_none() && trimmed.contains("sub") && trimmed.contains("sp,") {
                 if let Some(imm) = trimmed.split('#').nth(1) {
                     let imm = imm.split_whitespace().next().unwrap_or("");
                     if let Some(hex) = imm.strip_prefix("0x") {
@@ -266,15 +279,19 @@ pub fn audit_binary_symbols(
                         stack_frame_bytes = imm.parse::<u64>().ok();
                     }
                 }
+            } else if stack_frame_bytes.is_none() && trimmed.contains("sub") && trimmed.contains("%rsp") {
+                if let Some(imm) = trimmed.split('$').nth(1) {
+                    let imm = imm.split(',').next().unwrap_or("");
+                    if let Some(hex) = imm.strip_prefix("0x") {
+                        stack_frame_bytes = u64::from_str_radix(hex, 16).ok();
+                    }
+                }
             }
 
-            // Detect ARM64 `bl` or x86_64 `call` / `callq` (both LLVM and GNU objdump spacing)
-            let is_call = trimmed.contains("\tbl\t")
-                || trimmed.contains("\tbl ")
-                || trimmed.contains("\tcallq\t")
-                || trimmed.contains("\tcallq ")
-                || trimmed.contains("\tcall\t")
-                || trimmed.contains("\tcall ");
+            // Detect ARM64 `bl` or x86_64 `call` / `callq` independent of tab/space formatting
+            let is_call = trimmed
+                .split_whitespace()
+                .any(|tok| tok == "bl" || tok == "call" || tok == "callq");
             if !is_call {
                 continue;
             }
