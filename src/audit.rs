@@ -268,11 +268,13 @@ pub fn audit_binary_symbols(
                 }
             }
 
-            // Detect ARM64 `bl` or x86_64 `call` / `callq`
+            // Detect ARM64 `bl` or x86_64 `call` / `callq` (both LLVM and GNU objdump spacing)
             let is_call = trimmed.contains("\tbl\t")
                 || trimmed.contains("\tbl ")
                 || trimmed.contains("\tcallq\t")
-                || trimmed.contains("\tcall\t");
+                || trimmed.contains("\tcallq ")
+                || trimmed.contains("\tcall\t")
+                || trimmed.contains("\tcall ");
             if !is_call {
                 continue;
             }

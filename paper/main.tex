@@ -89,7 +89,7 @@ rust-lld: error: undefined symbol: free
 In contrast, \texttt{rt-autodiff}'s bare-metal binary (\texttt{rt\_clean})---containing Cart-Pole, 6-state Quadrotor, 49-parameter Neural Policy BPTT, \texttt{StackRolloutEngine}, and \texttt{RevolveCheckpointEngine}---links cleanly into a self-contained $29.1\,\text{KB}$ ELF (\texttt{.text} = $29{,}828\,\text{B}$, \texttt{.rodata} = $640\,\text{B}$, \texttt{.data}/\texttt{.bss} = $0\,\text{B}$, \textbf{zero undefined symbols}).
 
 \subsection{MIR TypeTree Interaction Note}
-During large-scale LTO sweeps combining multiple differentiated entry points, we also observed an Enzyme \texttt{TypeTree.h:364} assertion (\texttt{Float@double} vs.\ \texttt{Integer} metadata conflict), which can be cleanly bypassed with \texttt{-Zautodiff=Enable,NoTT}. We have documented the libc \texttt{malloc} bypass as an upstream reproducer for \texttt{rust-lang/rust\#124509}.
+During large-scale LTO sweeps combining multiple differentiated entry points, we also observed an Enzyme \texttt{TypeTree.h:364} assertion (\texttt{Float@double} vs.\ \texttt{Integer} metadata conflict), which can be cleanly bypassed with \texttt{-Zautodiff=Enable,NoTT}. We have filed the libc \texttt{malloc} bypass reproducer upstream as \texttt{rust-lang/rust\#168037}~\cite{uthchav2026rust168037} (linked to \texttt{\#124509}).
 
 \section{Architecture of \texttt{rt-autodiff}}
 \label{sec:arch}
@@ -194,7 +194,7 @@ Naive \texttt{\#[autodiff\_reverse]} loop & \textbf{FAIL} (\texttt{undef malloc}
 \section{Related Work and Conclusion}
 Operator-overloading Rust AD libraries like \texttt{ad-trait}~\cite{rakita2025adtrait} offer strong ergonomics with \texttt{nalgebra}, but rely on dynamic tapes and \texttt{std} heaps. C++ robotics stacks like CasADi~\cite{andersson2019casadi} and Pinocchio~\cite{carpentier2019pinocchio} achieve high throughput via symbolic codegen or analytical rigid-body derivatives, sacrificing Rust's compile-time memory safety and \texttt{\#![no\_std]} portability.
 
-By exposing Enzyme's hidden libc \texttt{malloc} bypass of Rust's \texttt{\#[global\_allocator]} and isolating compiler AD to loop-free step-VJPs beneath an iterative \texttt{\#![no\_std]} Revolve engine, \texttt{rt-autodiff} demonstrates that Rust's native \texttt{std::autodiff} can power sub-millisecond, bare-metal, zero-allocation optimal control and differentiable neural policies today. All source code, bare-metal proofs, and benchmark scripts are open-source at \url{https://github.com/sanjeevi0078/rt-autodiff}.
+By exposing Enzyme's hidden libc \texttt{malloc} bypass of Rust's \texttt{\#[global\_allocator]} and isolating compiler AD to loop-free step-VJPs beneath an iterative \texttt{\#![no\_std]} Revolve engine, \texttt{rt-autodiff} demonstrates that Rust's native \texttt{std::autodiff} can power sub-millisecond, bare-metal, zero-allocation optimal control and differentiable neural policies today. All source code, bare-metal proofs, and benchmark scripts are open-source at \url{https://github.com/sanjeevi0078/rt-autodiff} and published on crates.io as \texttt{rt-autodiff} v0.1.0 (\url{https://crates.io/crates/rt-autodiff}).
 
 \bibliographystyle{plain}
 \bibliography{refs}

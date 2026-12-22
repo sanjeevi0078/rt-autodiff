@@ -33,9 +33,13 @@ jobs:
       - name: Run release autodiff tests (incl. binary disassembly _malloc audit)
         env:
           RUSTFLAGS: "-Zautodiff=Enable"
-        run: cargo +nightly test --release --features autodiff -- --nocapture
+        run: cargo +nightly test --release --features autodiff --lib --tests -- --nocapture
       - name: Verify bare-metal aarch64-unknown-none ELF links cleanly
         working-directory: baremetal_proof
         env:
           RUSTFLAGS: "-Zautodiff=Enable"
         run: cargo +nightly build --release --target aarch64-unknown-none --bin rt_clean
+      - name: Verify paper Pareto & neural BPTT example compiles
+        env:
+          RUSTFLAGS: "-Zautodiff=Enable,NoTT"
+        run: cargo +nightly build --release --features autodiff --example paper_pareto_neural

@@ -7,6 +7,7 @@
 
 **Provably zero-allocation, `#![no_std]` compiler-level reverse-mode automatic differentiation, real-time MPC, and differentiable neural policy optimization for robotics and embedded control in Rust.**
 
+* **Upstream Rust compiler bug report:** [`rust-lang/rust#168037`](https://github.com/rust-lang/rust/issues/168037) (reproducing Enzyme's libc `malloc`/`free` bypass of `#[global_allocator]` and `#![no_std]`).
 * **Zero runtime dependencies** (`[dependencies]` is empty; pure `#![no_std]` core).
 * **Links cleanly on bare-metal `aarch64-unknown-none`** (`29.1 KB` `.text`, `640 B` `.rodata`, `0` undefined symbols — while naive `#[autodiff_reverse]` fails with `rust-lld: error: undefined symbol: malloc`).
 * **6.4× – 7.1× faster** than [`ad_trait`](https://crates.io/crates/ad_trait) ReverseAD and **5.0× – 46.7× faster** than `ad_trait` ForwardAD (`adfn<4>`) across horizons `N = 16..128`.
@@ -45,7 +46,7 @@ rust-lld: error: undefined symbol: free
 
 ### 1. Scaling vs. `ad_trait v0.3.1` (`N = 16..128`, Cart-Pole RK4 MPC)
 
-![Scaling vs ad_trait](paper/figures/fig1_baselines.png)
+![Scaling vs ad_trait](https://raw.githubusercontent.com/sanjeevi0078/rt-autodiff/main/paper/figures/fig1_baselines.png)
 
 | Method | `N=16` (`p50`) | `N=32` (`p50`) | `N=64` (`p50`) | `N=128` (`p50`) | Rust Heap / Binary `_malloc` |
 | :--- | ---: | ---: | ---: | ---: | :---: |
@@ -56,13 +57,13 @@ rust-lld: error: undefined symbol: free
 
 ### 2. Revolve Memory–Latency Pareto Frontier (`N = 64..512`)
 
-![Revolve Pareto Frontier](paper/figures/fig2_revolve_pareto.png)
+![Revolve Pareto Frontier](https://raw.githubusercontent.com/sanjeevi0078/rt-autodiff/main/paper/figures/fig2_revolve_pareto.png)
 
 * At **`N = 512`**: `StackRolloutEngine` uses `16,384 B` (`162.0 µs`); **`Revolve(SLOTS=8)`** compresses SRAM by **51.2×** to **`320 B`** (`371.2 µs`), and **`Revolve(SLOTS=4)`** compresses SRAM by **102.4×** to **`160 B`** (`731.0 µs`, still under 1 kHz!).
 
 ### 3. `#![no_std]` Differentiable Neural Policy BPTT & 6-State Quadrotor MPC
 
-![Neural Policy BPTT Training](paper/figures/fig3_neural_bptt.png)
+![Neural Policy BPTT Training](https://raw.githubusercontent.com/sanjeevi0078/rt-autodiff/main/paper/figures/fig3_neural_bptt.png)
 
 * **Neural Policy BPTT (`4 -> 8 -> 1` MLP = 49 weights through 32 RK4 steps via `Revolve(SLOTS=6)`):** trains from cost `130.95 -> 9.96` in 50 epochs at **`35.8 µs`/epoch**, `0` Rust allocs, `0` libc `_malloc`.
 * **Planar Quadrotor (`S=6, U=2, N=32`):** gradient in **`8.54 µs` p50** (`11.71 µs` p99); full 12-iteration closed-loop box-constrained MPC solve in **`162 µs` p50** (`265 µs` p99, `>3.7×` headroom under 1 kHz), `0` heap allocations.
@@ -115,6 +116,13 @@ RUSTFLAGS="-Zautodiff=Enable" cargo +nightly run --release --features autodiff -
 * `baremetal_proof/` — Standalone `#![no_std]` `#![no_main]` `aarch64-unknown-none` linker proof (`rt_clean` vs. `naive_fails`).
 * `paper/` — arXiv-ready LaTeX paper (`main.tex`, `refs.bib`), JOSS manuscript (`paper.md`), measured CSV datasets (`data/`), plotting script (`plot_figures.py`), and publication figures (`figures/`).
 * `UPSTREAM_RUSTC_ISSUE.md` — Minimal reproducer & design note for `rust-lang/rust#124509`.
+
+## Contributing & Support
+
+Contributions, bug reports, and new `#![no_std]` dynamical systems or solvers are welcome:
+* **Report bugs or request features:** Open an issue at https://github.com/sanjeevi0078/rt-autodiff/issues.
+* **Upstream `std::autodiff` compiler issue:** Tracked at https://github.com/rust-lang/rust/issues/168037 (related to `rust-lang/rust#124509`).
+* **Pull requests:** Please ensure `cargo check --no-default-features`, `cargo test`, and `RUSTFLAGS="-Zautodiff=Enable" cargo +nightly test --release --features autodiff` pass with zero warnings.
 
 ## License
 
