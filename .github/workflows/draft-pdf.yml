@@ -6,12 +6,16 @@ on:
     paths:
       - 'paper/paper.md'
       - 'paper/paper.bib'
+      - 'paper/main.tex'
+      - 'paper/refs.bib'
       - 'paper/figures/**'
       - '.github/workflows/draft-pdf.yml'
   pull_request:
     paths:
       - 'paper/paper.md'
       - 'paper/paper.bib'
+      - 'paper/main.tex'
+      - 'paper/refs.bib'
   workflow_dispatch:
 
 jobs:
@@ -36,3 +40,28 @@ jobs:
         with:
           name: joss-paper-pdf
           path: paper/paper.pdf
+
+  build-arxiv-pdf:
+    name: Compile arXiv main.tex + BibTeX and build arXiv source tarball
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile main.tex with pdflatex + bibtex inside openjournals/inara
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}/paper:/data" \
+            --workdir /data \
+            --entrypoint bash \
+            openjournals/inara:latest \
+            -c "pdflatex -interaction=nonstopmode main.tex && bibtex main && pdflatex -interaction=nonstopmode main.tex && pdflatex -interaction=nonstopmode main.tex && tar -czf arxiv-source.tar.gz main.tex main.bbl figures/fig1_baselines.pdf figures/fig2_revolve_pareto.pdf figures/fig3_neural_bptt.pdf && ls -lh main.pdf main.bbl arxiv-source.tar.gz"
+
+      - name: Upload compiled arXiv PDF, .bbl, and source bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: arxiv-paper-bundle
+          path: |
+            paper/main.pdf
+            paper/main.bbl
+            paper/arxiv-source.tar.gz
