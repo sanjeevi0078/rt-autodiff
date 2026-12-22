@@ -1,0 +1,19 @@
+[package]
+name = "rt-autodiff"
+version = "0.1.0"
+edition = "2024"
+description = "Zero-allocation, real-time differentiable robotics & control kernels using Rust core features"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["std"]
+std = []
+autodiff = []
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[dev-dependencies]
+ad_trait = "0.3.1"
