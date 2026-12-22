@@ -53,7 +53,7 @@ jobs:
           docker run --rm \
             --volume "${{ github.workspace }}/paper:/data" \
             --workdir /data \
-            --entrypoint bash \
+            --entrypoint sh \
             openjournals/inara:latest \
             -c "pdflatex -interaction=nonstopmode main.tex && bibtex main && pdflatex -interaction=nonstopmode main.tex && pdflatex -interaction=nonstopmode main.tex && tar -czf arxiv-source.tar.gz main.tex main.bbl figures/fig1_baselines.pdf figures/fig2_revolve_pareto.pdf figures/fig3_neural_bptt.pdf && ls -lh main.pdf main.bbl arxiv-source.tar.gz"
 
