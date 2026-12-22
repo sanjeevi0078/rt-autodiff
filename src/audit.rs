@@ -218,7 +218,9 @@ pub fn audit_binary_symbols(
         return Ok(Vec::new());
     }
 
-    // 2. Build dynamic stub address -> symbol name map (macOS Mach-O via `otool -Iv`).
+    // 2. Build dynamic stub / GOT address -> symbol name map:
+    //    - macOS Mach-O: `otool -Iv` indirect symbol table
+    //    - Linux ELF (PIE / -fno-plt GOT-indirect calls): `objdump -R` dynamic relocations
     let mut stub_map: HashMap<u64, String> = HashMap::new();
     if cfg!(target_os = "macos") {
         let otool_out = Command::new("otool")
@@ -232,6 +234,18 @@ pub fn audit_binary_symbols(
             if parts.len() >= 3 && parts[0].starts_with("0x") {
                 if let Ok(addr) = u64::from_str_radix(parts[0].trim_start_matches("0x"), 16) {
                     stub_map.insert(addr, parts[2].to_string());
+                }
+            }
+        }
+    } else {
+        if let Ok(rel_out) = Command::new("objdump").arg("-R").arg(binary_path).output() {
+            let rel_str = String::from_utf8_lossy(&rel_out.stdout);
+            for line in rel_str.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 3 {
+                    if let Ok(addr) = u64::from_str_radix(parts[0].trim_start_matches("0x"), 16) {
+                        stub_map.insert(addr, parts[2].to_string());
+                    }
                 }
             }
         }
@@ -296,11 +310,13 @@ pub fn audit_binary_symbols(
                 continue;
             }
 
-            // Extract target hex address and/or `<symbol>` label
+            // Extract target hex address (including GNU objdump `# <hex>` GOT target comments)
+            // and/or `<symbol>` label.
             let mut resolved = None;
             for tok in trimmed.split_whitespace() {
-                if let Some(hex) = tok.strip_prefix("0x") {
-                    if let Ok(addr) = u64::from_str_radix(hex, 16) {
+                let clean = tok.trim_start_matches("0x").trim_end_matches(':');
+                if clean.len() >= 4 && clean.chars().all(|c| c.is_ascii_hexdigit()) {
+                    if let Ok(addr) = u64::from_str_radix(clean, 16) {
                         if let Some(name) = stub_map.get(&addr) {
                             resolved = Some(name.clone());
                             break;
@@ -318,16 +334,17 @@ pub fn audit_binary_symbols(
 
             if let Some(target) = resolved {
                 let lower = target.to_ascii_lowercase();
-                if lower == "_malloc"
-                    || lower == "malloc"
-                    || lower == "_calloc"
-                    || lower == "calloc"
-                    || lower == "_realloc"
-                    || lower == "realloc"
-                    || lower.contains("malloc@plt")
+                // Strip optional version/PLT suffixes like `@GLIBC_2.2.5` or `@plt`
+                let base = lower.split('@').next().unwrap_or(&lower);
+                if base == "_malloc"
+                    || base == "malloc"
+                    || base == "_calloc"
+                    || base == "calloc"
+                    || base == "_realloc"
+                    || base == "realloc"
                 {
                     malloc_calls += 1;
-                } else if lower == "_free" || lower == "free" || lower.contains("free@plt") {
+                } else if base == "_free" || base == "free" {
                     free_calls += 1;
                 } else if lower.contains("__rust_alloc")
                     || lower.contains("__rust_dealloc")
