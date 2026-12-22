@@ -1,9 +1,11 @@
 //! Built-in nonlinear robotics dynamics & MPC cost models (`#![no_std]`).
 
 pub mod cart_pole;
+pub mod neural_policy;
 pub mod quadrotor;
 
 pub use cart_pole::{CartPole, CartPoleParams, CartPoleState};
+pub use neural_policy::{NeuralCartPole, POLICY_PARAMS, mlp_policy_eval};
 pub use quadrotor::{PlanarQuadrotor, QuadrotorParams, QuadrotorState};
 
 /// Fast, differentiable `sin_cos` helper.

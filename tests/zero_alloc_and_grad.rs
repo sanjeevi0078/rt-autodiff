@@ -8,8 +8,8 @@
 
 use rt_autodiff::audit::CountingAllocator;
 use rt_autodiff::{
-    CartPole, DifferentiableSystem, MpcConfig, PlanarQuadrotor, RevolveCheckpointEngine,
-    StackRolloutEngine, solve_mpc_revolve, solve_mpc_stack,
+    CartPole, DifferentiableSystem, MpcConfig, NeuralCartPole, POLICY_PARAMS, PlanarQuadrotor,
+    RevolveCheckpointEngine, StackRolloutEngine, solve_mpc_revolve, solve_mpc_stack,
 };
 
 #[global_allocator]
@@ -220,5 +220,101 @@ fn mpc_solver_reduces_cost_zero_alloc() {
         "Stack vs Revolve MPC diverged: {} vs {}",
         st_stack.final_cost,
         st_rev.final_cost
+    );
+}
+
+#[test]
+fn neural_policy_bptt_stack_and_revolve_train_zero_alloc() {
+    const N: usize = 32;
+    let ncp = NeuralCartPole::default();
+    let x0 = [0.05, 0.0, 0.14, -0.02];
+    let dt = 0.02;
+
+    let mut theta = [0.0f64; POLICY_PARAMS];
+    for (i, w) in theta.iter_mut().enumerate() {
+        *w = 0.12 * (((i as f64) * 1.7).sin());
+    }
+
+    // 1. Finite-difference gradient over all 49 MLP weights
+    let mut grad_fd = [0.0f64; POLICY_PARAMS];
+    let mut t_buf = theta;
+    let eps = 1e-6;
+    for p in 0..POLICY_PARAMS {
+        let orig = t_buf[p];
+        t_buf[p] = orig + eps;
+        let cp = {
+            let mut x = x0;
+            let mut c = 0.0;
+            for _ in 0..N {
+                let (nx, sc) = ncp.step_and_cost(&x, &t_buf, dt);
+                x = nx;
+                c += sc;
+            }
+            c + ncp.terminal_cost_and_grad(&x).0
+        };
+        t_buf[p] = orig - eps;
+        let cm = {
+            let mut x = x0;
+            let mut c = 0.0;
+            for _ in 0..N {
+                let (nx, sc) = ncp.step_and_cost(&x, &t_buf, dt);
+                x = nx;
+                c += sc;
+            }
+            c + ncp.terminal_cost_and_grad(&x).0
+        };
+        t_buf[p] = orig;
+        grad_fd[p] = (cp - cm) / (2.0 * eps);
+    }
+
+    // 2. Compare BPTT Stack vs Revolve(SLOTS=6) vs Finite Diff under hard zero-alloc guard
+    let mut g_stack = [0.0f64; POLICY_PARAMS];
+    let mut g_rev = [0.0f64; POLICY_PARAMS];
+    ALLOC.reset();
+    ALLOC.set_forbid(true);
+    let rep_stack = ncp.bptt_stack::<N>(&x0, &theta, dt, &mut g_stack);
+    let rep_rev = ncp.bptt_revolve::<N, 6>(&x0, &theta, dt, &mut g_rev);
+    ALLOC.set_forbid(false);
+    assert!(ALLOC.snapshot().is_zero());
+
+    let err_fd = g_stack
+        .iter()
+        .zip(grad_fd.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f64, f64::max);
+    let err_rev = g_stack
+        .iter()
+        .zip(g_rev.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f64, f64::max);
+
+    assert!(err_fd < 1e-5, "Neural BPTT grad vs FD too large: {err_fd:e}");
+    assert!(
+        err_rev < 1e-13,
+        "Neural BPTT Revolve vs Stack mismatch: {err_rev:e}"
+    );
+    assert!((rep_stack.total_cost - rep_rev.total_cost).abs() < 1e-12);
+
+    // 3. Zero-allocation end-to-end neural policy training through nonlinear physics!
+    let init_cost = rep_stack.total_cost;
+    let mut grad = [0.0f64; POLICY_PARAMS];
+    ALLOC.reset();
+    ALLOC.set_forbid(true);
+    let mut last_cost = init_cost;
+    for _ in 0..40 {
+        let rep = ncp.bptt_revolve::<N, 6>(&x0, &theta, dt, &mut grad);
+        last_cost = rep.total_cost;
+        // Normalized gradient step to handle steep nonlinear Cart-Pole curvature cleanly
+        let gnorm = grad.iter().map(|g| g * g).sum::<f64>().sqrt().max(1.0);
+        let lr = 0.08 / gnorm;
+        for p in 0..POLICY_PARAMS {
+            theta[p] -= lr * grad[p];
+        }
+    }
+    ALLOC.set_forbid(false);
+    assert!(ALLOC.snapshot().is_zero());
+    assert!(
+        last_cost < init_cost * 0.25,
+        "Neural policy BPTT training did not reduce cost strongly: {init_cost} -> {last_cost}"
     );
 }

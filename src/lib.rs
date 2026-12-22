@@ -28,5 +28,5 @@ pub mod audit;
 
 pub use engine::{RevolveCheckpointEngine, StackRolloutEngine};
 pub use mpc::{MpcConfig, MpcSolveStats, solve_mpc_revolve, solve_mpc_stack, warm_start_shift};
-pub use systems::{CartPole, PlanarQuadrotor};
+pub use systems::{CartPole, NeuralCartPole, POLICY_PARAMS, PlanarQuadrotor};
 pub use traits::{DifferentiableSystem, ReverseReport};

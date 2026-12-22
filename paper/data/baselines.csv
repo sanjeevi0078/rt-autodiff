@@ -1,0 +1,17 @@
+horizon,method,p50_us,p99_us,rust_allocs,rust_alloc_bytes,libc_malloc_calls
+16,rt_autodiff_stack,5.958,6.458,0,0,0
+16,rt_autodiff_revolve,8.500,12.125,0,0,0
+16,ad_trait_reverse,42.167,80.958,6,4020096,0
+16,ad_trait_forward4,29.792,34.541,14,4928,0
+32,rt_autodiff_stack,9.667,34.542,0,0,0
+32,rt_autodiff_revolve,14.750,14.917,0,0,0
+32,ad_trait_reverse,64.417,109.708,5,40320,0
+32,ad_trait_forward4,115.625,153.791,26,20064,0
+64,rt_autodiff_stack,19.916,20.042,0,0,0
+64,rt_autodiff_revolve,30.542,57.208,0,0,0
+64,ad_trait_reverse,129.167,169.750,5,80768,0
+64,ad_trait_forward4,467.583,571.625,50,81056,0
+128,rt_autodiff_stack,40.708,55.375,0,0,0
+128,rt_autodiff_revolve,83.000,100.000,0,0,0
+128,ad_trait_reverse,259.958,367.458,5,161664,0
+128,ad_trait_forward4,1901.250,2158.833,98,325920,0

@@ -1,11 +1,16 @@
 # `rt-autodiff`
 
-**Provably zero-allocation, `#![no_std]` compiler-level reverse-mode automatic differentiation and real-time MPC for robotics and control in Rust.**
+[![CI](https://github.com/sanjeevi0078/rt-autodiff/actions/workflows/ci.yml/badge.svg)](https://github.com/sanjeevi0078/rt-autodiff/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-teal.svg)](#license)
+
+**Provably zero-allocation, `#![no_std]` compiler-level reverse-mode automatic differentiation, real-time MPC, and differentiable neural policy optimization for robotics and embedded control in Rust.**
 
 * **Zero runtime dependencies** (`[dependencies]` is empty; pure `#![no_std]` core).
-* **7.8× – 8.1× faster** than [`ad_trait`](https://crates.io/crates/ad_trait) ReverseAD and **11.8× – 46.5× faster** than `ad_trait` ForwardAD (`adfn<4>`) on nonlinear RK4 robotics MPC rollouts.
+* **Links cleanly on bare-metal `aarch64-unknown-none`** (`29.1 KB` `.text`, `640 B` `.rodata`, `0` undefined symbols — while naive `#[autodiff_reverse]` fails with `rust-lld: error: undefined symbol: malloc`).
+* **6.4× – 7.1× faster** than [`ad_trait`](https://crates.io/crates/ad_trait) ReverseAD and **5.0× – 46.7× faster** than `ad_trait` ForwardAD (`adfn<4>`) across horizons `N = 16..128`.
 * **Zero Rust `GlobalAlloc` calls AND zero hidden libc `_malloc`/`_free` calls** — verified automatically via Mach-O/ELF binary disassembly (`tests/binary_symbol_audit.rs`).
-* **Pure `#![no_std]` Griewank Binomial (Revolve) Checkpointing** (`RevolveCheckpointEngine`) — differentiates long horizons (`N = 128..256+`) inside **320 bytes of fixed stack SRAM** (`12.8× – 25.6×` less memory) with `0.00e0` gradient error and zero recursion.
+* **Iterative `#![no_std]` Griewank Binomial (Revolve) Checkpointing** — differentiates `N = 512` nonlinear RK4 steps inside **160–320 bytes of fixed stack SRAM** (`51× – 102×` smaller) with `0.00e0` gradient error and zero recursion.
+* **End-to-End `#![no_std]` Differentiable Neural Policy (BPTT)** — trains a 49-parameter MLP feedback controller directly through nonlinear physics at **`35.8 µs`/epoch (~28,000 epochs/sec)** with `0` heap allocations.
 
 ---
 
@@ -15,7 +20,14 @@ While auditing `rustc 1.103.0-nightly` + `std::autodiff` (LLVM Enzyme) for hard 
 
 1. Apply `#[autodiff_reverse]` directly to a trajectory rollout loop — **even a compile-time fixed `[f64; 32]` loop with zero heap types in Rust source**.
 2. Inspect Rust's `#[global_allocator]` (`CountingAllocator` / `assert_no_alloc`): it reports **`0` allocations, `0` bytes**.
-3. **Disassemble the compiled ARM64 machine code (`objdump` + `otool -Iv`)**: LLVM Enzyme silently emits **4 raw libc `_malloc` calls at function entry and 4 raw libc `_free` calls at function exit** to allocate its reverse-mode loop cache — **completely bypassing Rust's `#[global_allocator]`**, defeating zero-allocation verifiers, and breaking bare-metal `#![no_std]` linking.
+3. **Disassemble the compiled machine code** (`objdump` + `otool -Iv`) or **cross-compile for bare-metal `aarch64-unknown-none`**: Enzyme silently emits **4 raw libc `_malloc` + 4 `_free` calls**, completely bypassing Rust's `#[global_allocator]` and failing bare-metal linking:
+
+```text
+rust-lld: error: undefined symbol: malloc
+  >>> referenced by naive_fails.rcgu.o:(diffe_...naive_baremetal_primal)
+rust-lld: error: undefined symbol: free
+  >>> referenced by naive_fails.rcgu.o:(diffe_...naive_baremetal_primal)
+```
 
 ### How `rt-autodiff` Eliminates It
 
@@ -23,44 +35,42 @@ While auditing `rustc 1.103.0-nightly` + `std::autodiff` (LLVM Enzyme) for hard 
 
 * **`StackRolloutEngine<S, U, N>`** — `O(N)` fixed stack buffer, exact `N` forward steps, `0` heap, `0` `_malloc`/`_free`.
 * **`RevolveCheckpointEngine<S, U, N, SLOTS>`** — iterative, zero-recursion **Griewank-Walther binomial checkpointing** in `O(SLOTS)` fixed SRAM (`0` heap, `0` `_malloc`/`_free`).
-* **`audit::audit_binary_symbols`** — Layer-2 binary disassembly verifier that inspects compiled Mach-O/ELF binaries to prove **zero `_malloc`/`_free` instructions** inside differentiable kernels.
+* **`audit::audit_binary_symbols`** — Layer-2 binary disassembly verifier that inspects compiled Mach-O/ELF binaries inside `cargo test` to prove **zero `_malloc`/`_free` instructions**.
 
 ---
 
-## Benchmarks (Apple M2, `rustc 1.103.0-nightly`, `--release`, LTO = fat)
+## Benchmarks & Paper Figures (Apple M2, `rustc 1.103.0-nightly`, `lto = "fat"`)
 
-### Cart-Pole RK4 MPC (`S = 4, U = 1, N = 32`)
+### 1. Scaling vs. `ad_trait v0.3.1` (`N = 16..128`, Cart-Pole RK4 MPC)
 
-| Method | `p50` (µs) | `p99` (µs) | vs `rt-autodiff` | Rust `GlobalAlloc` | Binary C `_malloc`/`_free` | Max `|Err|` |
-| :--- | ---: | ---: | :---: | :---: | :---: | :---: |
-| **`rt-autodiff` Stack (`1024 B` stack)** | **13.33** | **30.08** | **1.00×** | **0 (0 B)** | **0 / 0** | `0.00e0` |
-| **`rt-autodiff` Revolve (`SLOTS=6`, `240 B`)** | **24.46** | **40.62** | **1.83×** | **0 (0 B)** | **0 / 0** | `0.00e0` |
-| Naive `std::autodiff` loop | 10.67 | 13.08 | 0.80× | `0` *(blind!)* | **4 / 4 (breaks `no_std`)** | `8.88e-16` |
-| `ad_trait` ReverseAD (`adr`) | 108.38 | 160.08 | **8.13× slower** | 6 (4.04 MB) | std heap | `8.88e-16` |
-| `ad_trait` ForwardAD (`adfn<4>`) | 157.54 | 264.42 | **11.82× slower** | 26 (20 KB) | std heap | `4.00e-15` |
+![Scaling vs ad_trait](paper/figures/fig1_baselines.png)
 
-### Cart-Pole RK4 MPC (`S = 4, U = 1, N = 128`)
+| Method | `N=16` (`p50`) | `N=32` (`p50`) | `N=64` (`p50`) | `N=128` (`p50`) | Rust Heap / Binary `_malloc` |
+| :--- | ---: | ---: | ---: | ---: | :---: |
+| **`rt-autodiff` Stack** | **5.96 µs** | **9.67 µs** | **19.92 µs** | **40.71 µs** | **0 B / 0** |
+| **`rt-autodiff` Revolve** | **8.50 µs** | **14.75 µs** | **30.54 µs** | **83.00 µs** | **0 B / 0** |
+| `ad_trait` ReverseAD (`adr`) | 42.17 µs | 64.42 µs | 129.17 µs | 259.96 µs | 40 KB – 4.02 MB / std |
+| `ad_trait` ForwardAD (`adfn<4>`) | 29.79 µs | 115.63 µs | 467.58 µs | 1,901.25 µs | 4.9 KB – 326 KB / std |
 
-| Method | `p50` (µs) | `p99` (µs) | vs `rt-autodiff` | Rust `GlobalAlloc` | Binary C `_malloc`/`_free` | Max `|Err|` |
-| :--- | ---: | ---: | :---: | :---: | :---: | :---: |
-| **`rt-autodiff` Stack (`4096 B` stack)** | **55.62** | **83.04** | **1.00×** | **0 (0 B)** | **0 / 0** | `0.00e0` |
-| **`rt-autodiff` Revolve (`SLOTS=8`, `320 B`)** | **112.75** | **152.75** | **2.03×** | **0 (0 B)** | **0 / 0** | `0.00e0` |
-| Naive `std::autodiff` loop | 45.96 | 68.75 | 0.83× | `0` *(blind!)* | **4 / 4 (breaks `no_std`)** | `5.68e-14` |
-| `ad_trait` ReverseAD (`adr`) | 435.62 | 520.62 | **7.83× slower** | 5 (161 KB) | std heap | `2.84e-14` |
-| `ad_trait` ForwardAD (`adfn<4>`) | 2,588.21 | 3,430.62 | **46.53× slower** | 98 (326 KB) | std heap | `1.36e-12` |
+### 2. Revolve Memory–Latency Pareto Frontier (`N = 64..512`)
 
-### Planar Quadrotor 6-State, 2-Control (`S = 6, U = 2, N = 32`)
-* **`rt-autodiff` Stack gradient:** `p50 = 8.54 µs`, `p99 = 11.71 µs`, `0` Rust allocs, `0` `_malloc`/`_free`.
-* **`rt-autodiff` Revolve (`SLOTS=6`) gradient:** `p50 = 14.42 µs`, `p99 = 28.46 µs`, `0` Rust allocs, `0` `_malloc`/`_free`.
-* **Closed-loop 12-iteration box-constrained MPC solve:** `min = 133 µs`, `p50 = 162 µs`, `p99 = 265 µs` (**>3.7× headroom under a 1 kHz real-time deadline**), `0` heap allocations under hard-abort `GlobalAlloc` guard.
+![Revolve Pareto Frontier](paper/figures/fig2_revolve_pareto.png)
 
-### Layer-2 Binary Machine-Code Audit Output
-```text
-naive_cp_32_primal      | _malloc=4 _free=4 __rust_alloc=0 | heap_free=false
-naive_cp_128_primal     | _malloc=4 _free=4 __rust_alloc=0 | heap_free=false
-cart_pole_step_primal   | _malloc=0 _free=0 __rust_alloc=0 | heap_free=true
-quadrotor_step_primal   | _malloc=0 _free=0 __rust_alloc=0 | heap_free=true
-```
+* At **`N = 512`**: `StackRolloutEngine` uses `16,384 B` (`162.0 µs`); **`Revolve(SLOTS=8)`** compresses SRAM by **51.2×** to **`320 B`** (`371.2 µs`), and **`Revolve(SLOTS=4)`** compresses SRAM by **102.4×** to **`160 B`** (`731.0 µs`, still under 1 kHz!).
+
+### 3. `#![no_std]` Differentiable Neural Policy BPTT & 6-State Quadrotor MPC
+
+![Neural Policy BPTT Training](paper/figures/fig3_neural_bptt.png)
+
+* **Neural Policy BPTT (`4 -> 8 -> 1` MLP = 49 weights through 32 RK4 steps via `Revolve(SLOTS=6)`):** trains from cost `130.95 -> 9.96` in 50 epochs at **`35.8 µs`/epoch**, `0` Rust allocs, `0` libc `_malloc`.
+* **Planar Quadrotor (`S=6, U=2, N=32`):** gradient in **`8.54 µs` p50** (`11.71 µs` p99); full 12-iteration closed-loop box-constrained MPC solve in **`162 µs` p50** (`265 µs` p99, `>3.7×` headroom under 1 kHz), `0` heap allocations.
+
+### 4. Bare-Metal `aarch64-unknown-none` & Mach-O Binary Disassembly Proof
+
+| Target / Kernel | Bare-Metal `aarch64-unknown-none` Link | `.text` / `.rodata` | Binary `_malloc` / `_free` |
+| :--- | :---: | :---: | :---: |
+| Naive `#[autodiff_reverse]` loop | **FAIL (`undefined symbol: malloc`)** | N/A | **4 / 4** |
+| **`rt-autodiff` (CartPole + Quadrotor + NeuralCartPole)** | **PASS (`0` undefined symbols)** | **29.1 KB / 640 B** | **0 / 0** |
 
 ---
 
@@ -70,37 +80,40 @@ quadrotor_step_primal   | _malloc=0 _free=0 __rust_alloc=0 | heap_free=true
 ```bash
 rustup toolchain install nightly
 rustup +nightly component add enzyme
+rustup +nightly target add aarch64-unknown-none # optional, for bare-metal proof
 ```
 
-### 2. Verify Pure `#![no_std]` Builds
+### 2. Verify Pure `#![no_std]` & Full Test Suite (Including Binary `_malloc` Audit)
 ```bash
 cargo +nightly check --no-default-features
 RUSTFLAGS="-Zautodiff=Enable" cargo +nightly check --no-default-features --features autodiff
-```
-
-### 3. Run Full Verification Suite (Including Binary Disassembly `_malloc` Audit)
-```bash
 RUSTFLAGS="-Zautodiff=Enable" cargo +nightly test --release --features autodiff -- --nocapture
 ```
 
-### 4. Run Closed-Loop 1 kHz Quadrotor MPC Demo & `ad_trait` Benchmark
+### 3. Run Bare-Metal Proof, Closed-Loop MPC, and Paper Benchmarks
 ```bash
+# Bare-metal ELF proof (rt_clean succeeds; naive_fails hits undefined symbol: malloc)
+cd baremetal_proof
+RUSTFLAGS="-Zautodiff=Enable" cargo +nightly build --release --target aarch64-unknown-none --bin rt_clean
+
+# Closed-loop 1 kHz Quadrotor MPC + binary audit
+cd ..
 RUSTFLAGS="-Zautodiff=Enable" cargo +nightly run --release --features autodiff --example mpc_closed_loop
+
+# Head-to-head benchmark vs ad_trait
 RUSTFLAGS="-Zautodiff=Enable" cargo +nightly run --release --features autodiff --example bench_vs_ad_trait
 ```
 
 ---
 
-## Crate Structure
+## Repository Layout
 
-* `src/traits.rs` — `#![no_std]` `DifferentiableSystem<S, U>` const-generic trait.
-* `src/engine/stack.rs` — `StackRolloutEngine<S, U, N>` (`O(N)` fixed stack).
-* `src/engine/revolve.rs` — `RevolveCheckpointEngine<S, U, N, SLOTS>` (iterative Griewank binomial checkpointing in `O(SLOTS)` SRAM).
-* `src/systems/` — Nonlinear `CartPole` (`S=4, U=1`) and `PlanarQuadrotor` (`S=6, U=2`) RK4 systems with `#[autodiff_reverse]` single-step VJPs.
-* `src/mpc.rs` — Zero-allocation Box-Constrained Barzilai-Borwein + Armijo Projected-Gradient MPC solver (`solve_mpc_stack`, `solve_mpc_revolve`).
-* `src/audit.rs` — Thread-scoped `CountingAllocator` (`#[global_allocator]`) + Mach-O/ELF binary disassembly `_malloc`/`_free` auditor.
+* `src/` — Zero-dependency `#![no_std]` core library (`traits`, `engine/{stack,revolve}`, `systems/{cart_pole,quadrotor,neural_policy}`, `mpc`, `audit`).
+* `tests/` — Numerical gradient, Revolve equivalence (`< 1e-13`), zero-alloc guard, and automated Mach-O/ELF binary `_malloc` disassembly tests.
+* `baremetal_proof/` — Standalone `#![no_std]` `#![no_main]` `aarch64-unknown-none` linker proof (`rt_clean` vs. `naive_fails`).
+* `paper/` — arXiv-ready LaTeX paper (`main.tex`, `refs.bib`), JOSS manuscript (`paper.md`), measured CSV datasets (`data/`), plotting script (`plot_figures.py`), and publication figures (`figures/`).
 * `UPSTREAM_RUSTC_ISSUE.md` — Minimal reproducer & design note for `rust-lang/rust#124509`.
 
 ## License
 
-Dual-licensed under MIT or Apache-2.0.
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

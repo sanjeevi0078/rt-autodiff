@@ -15,7 +15,7 @@ use std::hint::black_box;
 
 use rt_autodiff::audit::audit_binary_symbols;
 use rt_autodiff::systems::cart_pole::{CartPoleParams, CartPoleState, cart_pole_rk4_step};
-use rt_autodiff::{CartPole, PlanarQuadrotor, StackRolloutEngine};
+use rt_autodiff::{CartPole, NeuralCartPole, POLICY_PARAMS, PlanarQuadrotor, StackRolloutEngine};
 
 #[autodiff_reverse(naive_loop_vjp, Const, Duplicated, Const, Const, Const, Active)]
 #[inline(never)]
@@ -69,6 +69,11 @@ fn binary_disassembly_proves_zero_malloc_in_rt_autodiff_kernels() {
         None,
     ));
 
+    let ncp = NeuralCartPole::default();
+    let theta = [0.05f64; POLICY_PARAMS];
+    let mut g_theta = [0.0f64; POLICY_PARAMS];
+    let _ = black_box(ncp.bptt_revolve::<32, 6>(&x0_cp, &theta, 0.02, &mut g_theta));
+
     let mut g_naive = [0.0f64; 32];
     let _ = black_box(naive_loop_vjp(
         &x0_cp,
@@ -99,7 +104,11 @@ fn binary_disassembly_proves_zero_malloc_in_rt_autodiff_kernels() {
     );
 
     // 2. Assert rt-autodiff step-VJP kernels have ZERO _malloc, ZERO _free, ZERO __rust_alloc!
-    for sym_pat in ["cart_pole_step_primal", "quadrotor_step_primal"] {
+    for sym_pat in [
+        "cart_pole_step_primal",
+        "quadrotor_step_primal",
+        "neural_cart_pole_step_primal",
+    ] {
         let audits = audit_binary_symbols(&exe, sym_pat).expect("audit rt-autodiff kernel");
         assert!(
             !audits.is_empty(),
