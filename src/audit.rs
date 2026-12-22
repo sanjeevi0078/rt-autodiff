@@ -302,16 +302,28 @@ pub fn audit_binary_symbols(
                 }
             }
 
-            // Detect ARM64 `bl`/`b` or x86_64 `call`/`callq`/`jmp`/`jmpq` (for tail-called `free`)
-            let is_call = trimmed.split_whitespace().any(|tok| {
+            // Skip the function header line (`0000000000001234 <symbol_name>:`)
+            if trimmed.ends_with(">:") {
+                continue;
+            }
+
+            // On ARM64 Mach-O, allocator references appear on `bl` lines; on x86_64 Linux PIE
+            // (`-fno-plt`), LLVM hoists `malloc@GOTPCREL` into a register (`mov 0x...(%rip), %r15`)
+            // and calls `call *%r15`. Inspecting every instruction line for stub/GOT/symbol
+            // references catches both direct calls and GOT-hoisted indirect calls!
+            let is_call_or_got_load = trimmed.split_whitespace().any(|tok| {
                 tok == "bl"
                     || tok == "call"
                     || tok == "callq"
                     || tok == "jmp"
                     || tok == "jmpq"
                     || tok == "b"
+                    || tok == "mov"
+                    || tok == "movq"
+                    || tok == "lea"
+                    || tok == "leaq"
             });
-            if !is_call {
+            if !is_call_or_got_load {
                 continue;
             }
 
@@ -339,8 +351,14 @@ pub fn audit_binary_symbols(
 
             if let Some(target) = resolved {
                 let lower = target.to_ascii_lowercase();
-                // Strip optional version/PLT suffixes like `@GLIBC_2.2.5` or `@plt`
-                let base = lower.split('@').next().unwrap_or(&lower);
+                // Strip optional version/PLT/offset suffixes like `@GLIBC_2.2.5`, `@plt`, `+0x...`
+                let base = lower
+                    .split('@')
+                    .next()
+                    .unwrap_or(&lower)
+                    .split('+')
+                    .next()
+                    .unwrap_or(&lower);
                 if base == "_malloc"
                     || base == "malloc"
                     || base == "_calloc"
