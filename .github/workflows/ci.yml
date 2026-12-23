@@ -14,8 +14,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Check pure #![no_std]
         run: cargo check --no-default-features
-      - name: Run zero-alloc & gradient tests on stable
-        run: cargo test --test zero_alloc_and_grad
+      - name: Run zero-alloc, iLQR & macro tests on stable
+        run: cargo test --test zero_alloc_and_grad --test ilqr_and_macro
 
   nightly-enzyme-and-baremetal:
     name: Nightly std::autodiff (Enzyme), binary malloc audit & bare-metal ELF

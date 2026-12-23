@@ -1,6 +1,6 @@
 [package]
 name = "rt-autodiff"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["Sanjeevi Uthchav <sanjeevi0078@users.noreply.github.com>"]
 description = "Provably zero-allocation, #![no_std] compiler-level reverse-mode autodiff (std::autodiff / Revolve) and real-time MPC for robotics and control"

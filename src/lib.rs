@@ -19,6 +19,8 @@
 
 pub mod dynamics;
 pub mod engine;
+pub mod ilqr;
+pub mod macros;
 pub mod mpc;
 pub mod systems;
 pub mod traits;
@@ -27,6 +29,7 @@ pub mod traits;
 pub mod audit;
 
 pub use engine::{RevolveCheckpointEngine, StackRolloutEngine};
+pub use ilqr::{IlqrConfig, IlqrResult, QuadraticCostHessian, linearize_step, solve_ilqr};
 pub use mpc::{MpcConfig, MpcSolveStats, solve_mpc_revolve, solve_mpc_stack, warm_start_shift};
 pub use systems::{CartPole, NeuralCartPole, POLICY_PARAMS, PlanarQuadrotor};
 pub use traits::{DifferentiableSystem, ReverseReport};

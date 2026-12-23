@@ -3,6 +3,7 @@
 //! State:   `[x, z, theta, vx, vz, omega]` (horizontal pos, altitude, pitch angle, velocities)
 //! Control: `[thrust_left, thrust_right]` (two rotor thrusts in Newtons)
 
+use crate::ilqr::QuadraticCostHessian;
 use crate::systems::sin_cos;
 use crate::traits::DifferentiableSystem;
 
@@ -273,6 +274,40 @@ impl DifferentiableSystem<6, 2> for PlanarQuadrotor {
             }
             (adj_x, adj_u)
         }
+    }
+}
+
+impl QuadraticCostHessian<6, 2> for PlanarQuadrotor {
+    #[inline]
+    fn stage_q_hess_diag(&self) -> [f64; 6] {
+        let q = self.weights.q;
+        [
+            2.0 * q[0],
+            2.0 * q[1],
+            2.0 * q[2],
+            2.0 * q[3],
+            2.0 * q[4],
+            2.0 * q[5],
+        ]
+    }
+
+    #[inline]
+    fn stage_r_hess_diag(&self) -> [f64; 2] {
+        let r = self.weights.r;
+        [2.0 * r[0], 2.0 * r[1]]
+    }
+
+    #[inline]
+    fn terminal_q_hess_diag(&self) -> [f64; 6] {
+        let qt = self.weights.q_term;
+        [
+            2.0 * qt[0],
+            2.0 * qt[1],
+            2.0 * qt[2],
+            2.0 * qt[3],
+            2.0 * qt[4],
+            2.0 * qt[5],
+        ]
     }
 }
 

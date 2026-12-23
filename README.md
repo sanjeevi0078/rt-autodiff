@@ -2,14 +2,17 @@
 
 [![Crates.io](https://img.shields.io/crates/v/rt-autodiff.svg)](https://crates.io/crates/rt-autodiff)
 [![Docs.rs](https://docs.rs/rt-autodiff/badge.svg)](https://docs.rs/rt-autodiff)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25525336.svg)](https://doi.org/10.5281/zenodo.25525336)
 [![CI](https://github.com/sanjeevi0078/rt-autodiff/actions/workflows/ci.yml/badge.svg)](https://github.com/sanjeevi0078/rt-autodiff/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-teal.svg)](#license)
 
 **Provably zero-allocation, `#![no_std]` compiler-level reverse-mode automatic differentiation, real-time MPC, and differentiable neural policy optimization for robotics and embedded control in Rust.**
 
-* **Upstream Rust compiler bug report:** [`rust-lang/rust#168037`](https://github.com/rust-lang/rust/issues/168037) (reproducing Enzyme's libc `malloc`/`free` bypass of `#[global_allocator]` and `#![no_std]`).
+* **Upstream Rust & LLVM Enzyme Impact:** [`rust-lang/rust#168037`](https://github.com/rust-lang/rust/issues/168037) → spawned [`EnzymeAD/Enzyme#4288`](https://github.com/EnzymeAD/Enzyme/issues/4288) & [`EnzymeAD/Enzyme#4289`](https://github.com/EnzymeAD/Enzyme/issues/4289).
 * **Zero runtime dependencies** (`[dependencies]` is empty; pure `#![no_std]` core).
-* **Links cleanly on bare-metal `aarch64-unknown-none`** (`29.1 KB` `.text`, `640 B` `.rodata`, `0` undefined symbols — while naive `#[autodiff_reverse]` fails with `rust-lld: error: undefined symbol: malloc`).
+* **Ergonomic `define_autodiff_step!` macro (new in `v0.2.0`):** Define any custom `#![no_std]` dynamical system in ~15 lines of plain Rust and automatically get zero-`_malloc` Enzyme step-VJPs, `StackRolloutEngine`, `RevolveCheckpointEngine`, and `solve_ilqr` (with automatic stable-Rust fallback).
+* **Zero-allocation `#![no_std]` iLQR Solver (new in `v0.2.0`):** Full Gauss-Newton iLQR with exact Enzyme-derived $(A_k, B_k)$ Jacobians, fixed-stack Cholesky Riccati pass, Levenberg-Marquardt regularization, and time-varying LQR feedback gains $K_k$ — converges in **5–6 iterations** (`155 µs` on Cart-Pole, `211 µs` on 6-state Quadrotor, `0` heap allocations).
+* **Links cleanly on bare-metal `aarch64-unknown-none`** (`38.6 KB` `.text`, `704 B` `.rodata`, `0` undefined symbols for Cart-Pole + Quadrotor + Neural Policy BPTT + Revolve + full iLQR — while naive `#[autodiff_reverse]` fails with `rust-lld: error: undefined symbol: malloc`).
 * **6.4× – 7.1× faster** than [`ad_trait`](https://crates.io/crates/ad_trait) ReverseAD and **5.0× – 46.7× faster** than `ad_trait` ForwardAD (`adfn<4>`) across horizons `N = 16..128`.
 * **Zero Rust `GlobalAlloc` calls AND zero hidden libc `_malloc`/`_free` calls** — verified automatically via Mach-O/ELF binary disassembly (`tests/binary_symbol_audit.rs`).
 * **Iterative `#![no_std]` Griewank Binomial (Revolve) Checkpointing** — differentiates `N = 512` nonlinear RK4 steps inside **160–320 bytes of fixed stack SRAM** (`51× – 102×` smaller) with `0.00e0` gradient error and zero recursion.
@@ -68,12 +71,50 @@ rust-lld: error: undefined symbol: free
 * **Neural Policy BPTT (`4 -> 8 -> 1` MLP = 49 weights through 32 RK4 steps via `Revolve(SLOTS=6)`):** trains from cost `130.95 -> 9.96` in 50 epochs at **`35.8 µs`/epoch**, `0` Rust allocs, `0` libc `_malloc`.
 * **Planar Quadrotor (`S=6, U=2, N=32`):** gradient in **`8.54 µs` p50** (`11.71 µs` p99); full 12-iteration closed-loop box-constrained MPC solve in **`162 µs` p50** (`265 µs` p99, `>3.7×` headroom under 1 kHz), `0` heap allocations.
 
-### 4. Bare-Metal `aarch64-unknown-none` & Mach-O Binary Disassembly Proof
+### 4. `#![no_std]` iLQR vs. Projected-Gradient MPC (`v0.2.0`, `N = 32`, Apple M2)
+
+| System (`N = 32`) | Solver | Iterations | Final Cost | `p50` (µs) | `p99` (µs) | Rust Heap |
+| :--- | :--- | :---: | ---: | ---: | ---: | :---: |
+| **Cart-Pole** (`init = 441.25`) | **`solve_ilqr`** | **5** | **12.47** | **155.4** | **370.3** | **0 B** |
+| **Cart-Pole** (`init = 441.25`) | `solve_mpc_stack` (PGD) | 25 | 13.46 | 368.1 | 590.8 | 0 B |
+| **Planar Quadrotor** (`init = 135.38`) | **`solve_ilqr`** | **6** | **66.73** | **210.8** | **332.4** | **0 B** |
+| **Planar Quadrotor** (`init = 135.38`) | `solve_mpc_stack` (PGD) | 25 | 69.29 | 284.5 | 491.1 | 0 B |
+
+### 5. Bare-Metal `aarch64-unknown-none` & Mach-O Binary Disassembly Proof
 
 | Target / Kernel | Bare-Metal `aarch64-unknown-none` Link | `.text` / `.rodata` | Binary `_malloc` / `_free` |
 | :--- | :---: | :---: | :---: |
 | Naive `#[autodiff_reverse]` loop | **FAIL (`undefined symbol: malloc`)** | N/A | **4 / 4** |
-| **`rt-autodiff` (CartPole + Quadrotor + NeuralCartPole)** | **PASS (`0` undefined symbols)** | **29.1 KB / 640 B** | **0 / 0** |
+| **`rt-autodiff` v0.2.0 (all 3 systems + Revolve + iLQR)** | **PASS (`0` undefined symbols)** | **38.6 KB / 704 B** | **0 / 0** |
+
+---
+
+## Bring Your Own Robot (`define_autodiff_step!` Macro)
+
+```rust
+use rt_autodiff::{define_autodiff_step, IlqrConfig, QuadraticCostHessian, solve_ilqr};
+
+#[derive(Clone, Copy)]
+pub struct Pendulum { pub g: f64, pub l: f64, pub damping: f64 }
+
+define_autodiff_step! {
+    system: Pendulum,
+    state_dim: 2,
+    ctrl_dim: 1,
+    primal_fn: pendulum_step_primal,
+    vjp_fn: pendulum_step_vjp,
+    dynamics: |sys: &Pendulum, x: &[f64; 2], u: &[f64; 1], dt: f64| -> [f64; 2] {
+        let acc = -(sys.g / sys.l) * x[0].sin() - sys.damping * x[1] + u[0];
+        [x[0] + dt * x[1], x[1] + dt * acc]
+    },
+    stage_cost: |_sys: &Pendulum, xn: &[f64; 2], u: &[f64; 1]| -> f64 {
+        8.0 * xn[0] * xn[0] + 0.5 * xn[1] * xn[1] + 0.02 * u[0] * u[0]
+    },
+    terminal: |_sys: &Pendulum, xf: &[f64; 2]| -> (f64, [f64; 2]) {
+        (40.0 * xf[0] * xf[0] + 2.0 * xf[1] * xf[1], [80.0 * xf[0], 4.0 * xf[1]])
+    },
+}
+```
 
 ---
 

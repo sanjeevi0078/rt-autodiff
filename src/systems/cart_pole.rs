@@ -1,5 +1,6 @@
 //! Nonlinear Cart-Pole (4-state, 1-control) RK4 robotics benchmark system.
 
+use crate::ilqr::QuadraticCostHessian;
 use crate::systems::sin_cos;
 use crate::traits::DifferentiableSystem;
 
@@ -252,5 +253,24 @@ impl DifferentiableSystem<4, 1> for CartPole {
             }
             (adj_x, [acc])
         }
+    }
+}
+
+impl QuadraticCostHessian<4, 1> for CartPole {
+    #[inline]
+    fn stage_q_hess_diag(&self) -> [f64; 4] {
+        let q = self.weights.q;
+        [2.0 * q[0], 2.0 * q[1], 2.0 * q[2], 2.0 * q[3]]
+    }
+
+    #[inline]
+    fn stage_r_hess_diag(&self) -> [f64; 1] {
+        [2.0 * self.weights.r]
+    }
+
+    #[inline]
+    fn terminal_q_hess_diag(&self) -> [f64; 4] {
+        let qt = self.weights.q_term;
+        [2.0 * qt[0], 2.0 * qt[1], 2.0 * qt[2], 2.0 * qt[3]]
     }
 }
