@@ -1,0 +1,182 @@
+% IEEE RTAS 2027 Brief Presentations (Work-in-Progress) Track
+% Format: 10pt, two-column IEEEtran conference, strictly <= 4 pages
+% Review: Double-anonymous (set \anonymousfalse for camera-ready)
+\documentclass[10pt,conference]{IEEEtran}
+
+\newif\ifanonymous
+\anonymoustrue % Set to \anonymousfalse for camera-ready version
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{microtype}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!6},
+  rulecolor=\color{gray!35},
+  columns=fullflexible,
+  aboveskip=4pt,
+  belowskip=4pt
+}
+
+\ifanonymous
+  \newcommand{\cratename}{\texttt{rt-ad}}
+  \newcommand{\repoinfo}{anonymized repository}
+\else
+  \newcommand{\cratename}{\texttt{rt-autodiff}}
+  \newcommand{\repoinfo}{\url{https://github.com/sanjeevi0078/rt-autodiff}}
+\fi
+
+\begin{document}
+
+\title{Work-in-Progress: Zero-Allocation Compiler-Level Reverse-Mode Autodiff for Bare-Metal Real-Time Control in Rust}
+
+\ifanonymous
+\author{\IEEEauthorblockN{Anonymous Author(s)}
+\IEEEauthorblockA{Double-Blind Submission --- IEEE RTAS 2027 Brief Presentations Track}}
+\else
+\author{\IEEEauthorblockN{Sanjeevi Uthchav S}
+\IEEEauthorblockA{Independent Researcher\\
+ORCID: 0009-0003-0222-5182\\
+\url{https://github.com/sanjeevi0078/rt-autodiff}}}
+\fi
+
+\maketitle
+
+\begin{abstract}
+Hard real-time nonlinear Model Predictive Control (MPC) and iterative LQR (iLQR) on embedded platforms demand exact reverse-mode derivatives within strict sub-millisecond ($1\,\text{kHz}$) deadlines and zero dynamic heap allocation. Rust's experimental compiler-level automatic differentiation (\texttt{std::autodiff}, backed by LLVM Enzyme) promises zero-overhead gradients on idiomatic Rust, but our binary-level audit on \texttt{rustc 1.103.0-nightly} reveals a critical real-time hazard: applying \texttt{\#[autodiff\_reverse]} directly to even a compile-time fixed \texttt{[f64; 32]} rollout loop silently emits raw libc \texttt{malloc}/\texttt{free} calls that bypass Rust's \texttt{\#[global\_allocator]} and fail bare-metal \texttt{aarch64-unknown-none} linking (\texttt{undefined symbol: malloc}). We trace this behavior inside LLVM Enzyme's \texttt{CacheUtility.cpp} (showing why \texttt{-enzyme-max-cache} does not lower loop caches to stack \texttt{alloca}) and present \cratename{}, a zero-dependency \texttt{\#![no\_std]} library that eliminates 100\% of hidden allocator calls by isolating \texttt{\#[autodiff\_reverse]} to loop-free single-step dynamics VJPs beneath compile-time bounded \texttt{StackRolloutEngine} and iterative Griewank-Walther binomial checkpointing (\texttt{Revolve}). Evaluated on ARM64 and bare-metal \texttt{aarch64-unknown-none}, \cratename{} links cleanly into a $38.6\,\text{KB}$ ELF with zero undefined symbols, runs 6.4$\times$--7.1$\times$ faster than \texttt{ad\_trait}, compresses $N{=}512$ SRAM by 51.2$\times$ ($16.4\,\text{KB} \to 320\,\text{B}$), and executes full \texttt{\#![no\_std]} Gauss-Newton iLQR on a 6-state planar quadrotor in $210.8\,\mu\text{s}$ median latency with zero heap allocations.
+\end{abstract}
+
+\section{Introduction}
+Nonlinear trajectory optimization, receding-horizon MPC, and iterative Linear Quadratic Regulator (iLQR) control are central to agile robotics and cyber-physical systems. Deploying these solvers directly on flight controllers and embedded processors running at $500\,\text{Hz}$--$1\,\text{kHz}$ requires deterministic worst-case execution time (WCET), bounded SRAM, and strict absence of dynamic heap allocation (which introduces allocator lock contention, fragmentation, and unbounded latency spikes).
+
+Existing C++ frameworks such as CasADi~\cite{andersson2019casadi} and Pinocchio~\cite{carpentier2019pinocchio} achieve high throughput via symbolic code generation or analytical rigid-body derivatives, but forfeit Rust's memory safety and unified \texttt{\#![no\_std]} embedded toolchain. Pure-Rust operator-overloading AD crates such as \texttt{ad-trait}~\cite{rakita2025adtrait} rely on runtime heap tapes ($40\,\text{KB}$--$4.02\,\text{MB}$ per reverse-mode call in our measurements) and heavy \texttt{std} dependency graphs.
+
+Rust's compiler-integrated \texttt{std::autodiff}~\cite{rust_autodiff_tracking}, powered by LLVM Enzyme~\cite{moses2020enzyme,moses2021enzyme_gpu}, differentiates optimized LLVM IR directly. However, before adopting \texttt{std::autodiff} in safety-critical or bare-metal real-time loops, a fundamental systems question must be verified at the machine-code level: \emph{are compiler-synthesized reverse-mode derivatives actually heap-free and \texttt{\#![no\_std]}-safe?}
+
+This work-in-progress paper makes four contributions:
+\begin{enumerate}
+  \item \textbf{Binary \& Compiler Audit:} We uncover that \texttt{\#[autodiff\_reverse]} over compile-time fixed loops emits raw libc \texttt{malloc}/\texttt{free} calls that bypass \texttt{\#[global\_allocator]} and break bare-metal \texttt{aarch64-unknown-none} linking, and we pinpoint the root cause in \texttt{Enzyme/CacheUtility.cpp}.
+  \item \textbf{Loop-Isolated \texttt{\#![no\_std]} Architecture:} We build \cratename{}, combining a declarative \texttt{define\_autodiff\_step!} macro for loop-free compiler step-VJPs with compile-time bounded \texttt{StackRolloutEngine}, iterative zero-recursion Griewank-Walther \texttt{Revolve} checkpointing~\cite{griewank2000revolve}, and a \texttt{\#![no\_std]} Gauss-Newton iLQR solver.
+  \item \textbf{Cross-Platform Binary Allocation Auditor:} We automate Mach-O and Linux x86\_64 ELF PIE disassembly checks inside \texttt{cargo test} to detect hidden libc/GOT-indirect allocator calls.
+  \item \textbf{Real-Time Evaluation:} We quantify latency, tail behavior ($p_{99}$), SRAM compression, and bare-metal ELF footprint across Cart-Pole ($S{=}4, U{=}1$), Planar Quadrotor ($S{=}6, U{=}2$), and a 49-parameter \texttt{\#![no\_std]} neural feedback policy.
+\end{enumerate}
+
+\section{Compiler Audit of \texttt{std::autodiff}}
+\label{sec:audit}
+We evaluated \texttt{rustc 1.103.0-nightly} (LLVM 23.1.8 + official \texttt{enzyme} rustup component, \texttt{opt-level=3}, \texttt{lto="fat"}, \texttt{-Zautodiff=Enable}) on a pure-Rust Cart-Pole RK4 trajectory rollout over a compile-time fixed array \texttt{controls: \&[f64; 32]} containing zero heap types.
+
+\subsection{Silent \texttt{\#[global\_allocator]} Bypass and Bare-Metal Failure}
+Instrumenting the binary with a thread-scoped \texttt{\#[global\_allocator]} (\texttt{CountingAllocator}) reported \texttt{alloc\_calls = 0, bytes = 0}. Yet disassembling the Enzyme-synthesized symbol (\texttt{\_diffe\_...primal\_mpc\_fixed}) via \texttt{objdump} and resolving dynamic stubs (\texttt{otool -Iv} on Mach-O; \texttt{objdump -R} GOT relocations on Linux PIE ELF, where LLVM hoists \texttt{malloc}/\texttt{free} addresses into callee-saved registers and tail-calls \texttt{free}) exposed four raw libc \texttt{\_malloc} calls at entry and four \texttt{\_free} calls at exit.
+
+Because Enzyme inserts LLVM IR calls directly to C \texttt{malloc}/\texttt{free} to store loop-carried intermediate values for the reverse sweep, Rust's \texttt{\#[global\_allocator]} is completely bypassed---rendering runtime guards such as \texttt{assert\_no\_alloc} blind to real-time heap spikes. Cross-compiling the exact same fixed-horizon \texttt{\#[autodiff\_reverse]} kernel for bare-metal \texttt{aarch64-unknown-none} fails unconditionally at link time:
+\begin{lstlisting}
+rust-lld: error: undefined symbol: malloc
+  >>> referenced by naive_fails.rcgu.o: (diffe_...primal)
+rust-lld: error: undefined symbol: free
+\end{lstlisting}
+
+\subsection{Root Cause in \texttt{Enzyme/CacheUtility.cpp}}
+Inspecting LLVM Enzyme's cache lowering source (\texttt{Enzyme/CacheUtility.cpp} and \texttt{Utils.cpp}) reveals why existing Enzyme flags do not resolve bare-metal \texttt{no\_std} compilation:
+\begin{itemize}
+  \item \texttt{-enzyme-max-cache} (\texttt{EfficientMaxCache}, \texttt{CacheUtility.cpp:51--54}) is consulted solely in \texttt{CacheUtility::getContext} (\texttt{lines 1121--1138}) when \texttt{loopContexts[L].dynamic == true}, converting dynamic \texttt{realloc} chains into a single upper-bounded allocation. It is a no-op on compile-time fixed loops.
+  \item In \texttt{CacheUtility::createCacheForScope} (\texttt{lines 1260--1264}), even when a static limit is known, Enzyme unconditionally invokes \texttt{CreateAllocation} (\texttt{Utils.cpp:967--1041}), lowering to \texttt{CustomAllocator} or libc \texttt{malloc} rather than an LLVM stack \texttt{AllocaInst}.
+\end{itemize}
+Consequently, true stack-only reverse-mode caching in Enzyme requires either a stack-threshold \texttt{AllocaInst} path in \texttt{createCacheForScope} or a post-Enzyme \texttt{HeapToStack} promotion pass. Reporting this reproducer upstream initiated active compiler work on allocator registration and cache flags\ifanonymous~\cite{anon_compiler_issue}\else~\cite{uthchav2026rust168037}\fi.
+
+\section{Architecture of \cratename{}}
+\label{sec:arch}
+To guarantee zero heap allocations today on unmodified nightly \texttt{rustc}, \cratename{} enforces \textbf{loop isolation}: \texttt{\#[autodiff\_reverse]} is applied exclusively to \emph{loop-free single-step dynamics and stage-cost kernels}. With zero loop-carried state inside the differentiated function, Enzyme synthesizes pure register/stack machine instructions with zero libc calls.
+
+\subsection{Const-Generic Interface and \texttt{define\_autodiff\_step!} Macro}
+Dynamical systems implement a zero-dependency \texttt{\#![no\_std]} trait \texttt{DifferentiableSystem<const S: usize, const U: usize>} exposing \texttt{step\_and\_cost}, \texttt{terminal\_cost\_and\_grad}, and \texttt{step\_vjp}. Users plug in arbitrary dynamics via a declarative macro \texttt{define\_autodiff\_step!}, which binds the loop-free \texttt{\#[autodiff\_reverse]} VJP on nightly and transparently falls back to a zero-allocation central finite-difference VJP on stable Rust. All trigonometry uses a pure-\texttt{\#![no\_std]} range-reduced 13th/14th-order Taylor \texttt{sin\_cos} ($<5\times 10^{-15}$ error, zero \texttt{libm}).
+
+\subsection{Iterative \texttt{\#![no\_std]} Revolve Checkpointing}
+Horizon reverse sweeps are driven in safe \texttt{\#![no\_std]} Rust by two compile-time bounded engines:
+\begin{itemize}
+  \item \texttt{StackRolloutEngine<S, U, N>}: stores $N$ primal states in a fixed stack array \texttt{[[f64; S]; N]} ($8SN$ bytes).
+  \item \texttt{RevolveCheckpointEngine<S, U, N, SLOTS>}: implements Griewank and Walther's optimal binomial checkpointing~\cite{griewank2000revolve} as a \textbf{zero-recursion iterative stack machine} of compile-time capacity \texttt{SLOTS}. Using the binomial recurrence $\beta(c,t)=\binom{c+t}{c}$, each sub-interval $[a,b)$ of length $L$ with $c$ free slots places the next checkpoint at offset $\delta=\min(L-1,\beta(c,t-1))$ and pre-populates the descending right-spine during the initial forward pass so zero forward steps are wasted. Total SRAM is strictly $\texttt{SLOTS}\cdot(8S+\texttt{sizeof(usize)})$ bytes.
+\end{itemize}
+
+\subsection{Zero-Allocation iLQR, MPC, and Neural Policy BPTT}
+Built directly on \texttt{step\_vjp} and both rollout engines, \cratename{} includes: (i) a box-constrained Barzilai-Borwein + Armijo MPC solver; (ii) a \texttt{\#![no\_std]} \textbf{Gauss-Newton iLQR solver} (\texttt{solve\_ilqr}) that extracts exact discrete Jacobians $(A_k, B_k)$ row-by-row via unit-basis calls to \texttt{step\_vjp}, solves the backward Riccati recursion with a pure-\texttt{\#![no\_std]} Cholesky factorization and Levenberg-Marquardt regularization ($\mu$), and applies box-clamped feedback rollouts ($u_k' = u_k + \alpha k_k + K_k(x_k'-x_k)$) in fixed stack buffers; (iii) a 49-parameter \texttt{\#![no\_std]} MLP feedback controller trained via BPTT through RK4 physics; and (iv) a cross-platform Mach-O/ELF PIE binary symbol auditor verifying zero \texttt{\_malloc}/\texttt{\_free}/\texttt{\_\_rust\_alloc} references in CI.
+
+\section{Experimental Evaluation}
+All host benchmarks ran on an Apple M2 (\texttt{aarch64-apple-darwin}, \texttt{rustc 1.103.0-nightly}, \texttt{opt-level=3}, \texttt{lto="fat"}). All gradients match central finite differences ($<10^{-5}$) and \texttt{Stack} vs.\ \texttt{Revolve} agree to machine precision ($<10^{-13}$).
+
+\subsection{Scaling vs.\ \texttt{ad\_trait} and Revolve Pareto Frontier}
+Table~\ref{tab:baselines} and Fig.~\ref{fig:baselines} compare \cratename{} against \texttt{ad\_trait v0.3.1} (\texttt{ReverseAD} and multi-tangent \texttt{ForwardADMulti<adfn<4>>}) on Cart-Pole RK4 MPC ($N\in\{16,32,64,128\}$). \cratename{} Stack is \textbf{6.4$\times$--7.1$\times$ faster} than \texttt{ad\_trait} ReverseAD and \textbf{5.0$\times$--46.7$\times$ faster} than ForwardAD with \textbf{0 bytes} allocated on both Rust's heap and libc.
+
+Fig.~\ref{fig:pareto} plots the measured Revolve Memory--Latency Pareto frontier up to $N{=}512$. \texttt{Revolve(SLOTS=8)} cuts fixed SRAM by \textbf{51.2$\times$} ($16{,}384\,\text{B} \to 320\,\text{B}$) at $371.2\,\mu\text{s}$, while \texttt{Revolve(SLOTS=4)} fits a 512-step reverse-mode rollout inside \textbf{$160\,\text{B}$} ($102.4\times$ smaller) at $731.0\,\mu\text{s}$---within a $1\,\text{kHz}$ control period.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../figures/fig1_baselines.pdf}
+  \caption{Cart-Pole RK4 MPC reverse-mode latency and speedup vs.\ \texttt{ad\_trait v0.3.1} on Apple M2 ($N=16\text{--}128$, zero heap allocations in \cratename{}).}
+  \label{fig:baselines}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Cart-Pole RK4 MPC Scaling ($p_{50}$ in $\mu\text{s}$, Heap / Binary \texttt{\_malloc}).}
+\label{tab:baselines}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Method & $N{=}16$ & $N{=}32$ & $N{=}64$ & $N{=}128$ & Heap / \texttt{\_malloc} \\
+\midrule
+\textbf{\cratename{} Stack} & \textbf{5.96} & \textbf{9.67} & \textbf{19.92} & \textbf{40.71} & \textbf{0 B / 0} \\
+\textbf{\cratename{} Revolve} & \textbf{8.50} & \textbf{14.75} & \textbf{30.54} & \textbf{83.00} & \textbf{0 B / 0} \\
+\texttt{ad\_trait} ReverseAD & 42.17 & 64.42 & 129.17 & 259.96 & 40KB--4.0MB \\
+\texttt{ad\_trait} ForwardAD4 & 29.79 & 115.63 & 467.58 & 1901.25 & 4.9KB--326KB \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../figures/fig2_revolve_pareto.pdf}
+  \caption{Measured Revolve Memory--Latency Pareto frontier across $N=64\text{--}512$ on Apple M2 ($0\,\text{B}$ heap, exact $<10^{-13}$ gradient agreement).}
+  \label{fig:pareto}
+\end{figure}
+
+\subsection{Real-Time iLQR, Neural BPTT, and Bare-Metal ELF Proof}
+Table~\ref{tab:solvers} summarizes end-to-end optimal control solvers ($N{=}32$) and bare-metal cross-compilation. Second-order Gauss-Newton iLQR converges in 5--6 iterations with quadratic convergence rates: on Cart-Pole, iLQR reaches lower cost ($12.47$ vs.\ $13.46$) \textbf{2.4$\times$ faster} than 25-iteration first-order PGD ($155.4\,\mu\text{s}$ vs.\ $368.1\,\mu\text{s}$). On the 6-state Planar Quadrotor, full iLQR executes in \textbf{$210.8\,\mu\text{s}$ $p_{50}$ ($332.4\,\mu\text{s}$ $p_{99}$)}, leaving $3.0\times$ headroom under a $1\,\text{kHz}$ deadline. Training the 49-parameter \texttt{\#![no\_std]} neural policy via \texttt{bptt\_revolve(SLOTS=6)} reduces rollout cost from $130.95 \to 9.96$ in 50 epochs at \textbf{$35.8\,\mu\text{s}$/epoch}.
+
+Finally, cross-compiling the entire \cratename{} suite (Cart-Pole, Quadrotor, Neural Policy BPTT, Revolve, and iLQR) to bare-metal \texttt{aarch64-unknown-none} links cleanly with \textbf{zero undefined symbols} (\texttt{.text} = $38.6\,\text{KB}$, \texttt{.rodata} = $704\,\text{B}$, \texttt{.data}/\texttt{.bss} = $0\,\text{B}$), whereas the naive fixed-loop \texttt{\#[autodiff\_reverse]} binary fails to link due to unresolved \texttt{malloc}/\texttt{free}.
+
+\begin{table}[t]
+\centering
+\caption{Zero-Allocation Control Solvers ($N{=}32$) \& Bare-Metal Proof.}
+\label{tab:solvers}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Benchmark / Target & Iters & Final Cost & $p_{50}$ / $p_{99}$ ($\mu\text{s}$) & Heap / \texttt{\_malloc} \\
+\midrule
+Cart-Pole PGD MPC & 25 & 13.46 & 368.1 / 590.8 & 0 B / 0 \\
+\textbf{Cart-Pole iLQR} & \textbf{5} & \textbf{12.47} & \textbf{155.4 / 370.3} & \textbf{0 B / 0} \\
+Quadrotor PGD MPC & 25 & 69.29 & 284.5 / 491.1 & 0 B / 0 \\
+\textbf{Quadrotor iLQR} & \textbf{6} & \textbf{66.73} & \textbf{210.8 / 332.4} & \textbf{0 B / 0} \\
+Neural Policy BPTT & 50 ep. & $130.9 \to 9.96$ & 35.8 / ep. & 0 B / 0 \\
+\midrule
+Bare-Metal \texttt{aarch64} & \multicolumn{4}{l}{\textbf{PASS}: $38.6\,\text{KB}$ \texttt{.text}, $704\,\text{B}$ \texttt{.rodata}, 0 undef (vs.\ Naive \textbf{FAIL})} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Conclusion and Future Work}
+This work-in-progress demonstrates that while naive \texttt{std::autodiff} loops violate real-time heap guarantees via silent libc \texttt{malloc} insertion, isolating Enzyme to loop-free step-VJPs beneath iterative Revolve checkpointing and \texttt{\#![no\_std]} iLQR achieves bare-metal, sub-millisecond optimal control in Rust today. Ongoing work focuses on: (i) evaluating WCET directly on ARM Cortex-M7 / RISC-V microcontroller hardware; (ii) extending the \texttt{\#![no\_std]} iLQR solver to inequality state/obstacle constraints via Augmented Lagrangian (ALTRO); and (iii) contributing bounded stack-\texttt{alloca} lowering upstream in LLVM Enzyme so loop-level \texttt{std::autodiff} works natively in no-alloc \texttt{\#![no\_std]} Rust.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

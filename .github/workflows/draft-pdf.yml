@@ -4,18 +4,11 @@ on:
   push:
     branches: [main]
     paths:
-      - 'paper/paper.md'
-      - 'paper/paper.bib'
-      - 'paper/main.tex'
-      - 'paper/refs.bib'
-      - 'paper/figures/**'
+      - 'paper/**'
       - '.github/workflows/draft-pdf.yml'
   pull_request:
     paths:
-      - 'paper/paper.md'
-      - 'paper/paper.bib'
-      - 'paper/main.tex'
-      - 'paper/refs.bib'
+      - 'paper/**'
   workflow_dispatch:
 
 jobs:
@@ -42,7 +35,7 @@ jobs:
           path: paper/paper.pdf
 
   build-arxiv-pdf:
-    name: Compile arXiv main.tex + BibTeX and build arXiv source tarball
+    name: Compile v0.2.0 Preprint (TechRxiv / arXiv) + Source Bundle
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -57,7 +50,7 @@ jobs:
             openjournals/inara:latest \
             -c "pdflatex -interaction=nonstopmode main.tex && bibtex main && pdflatex -interaction=nonstopmode main.tex && pdflatex -interaction=nonstopmode main.tex && tar -czf arxiv-source.tar.gz main.tex main.bbl figures/fig1_baselines.pdf figures/fig2_revolve_pareto.pdf figures/fig3_neural_bptt.pdf && ls -lh main.pdf main.bbl arxiv-source.tar.gz"
 
-      - name: Upload compiled arXiv PDF, .bbl, and source bundle
+      - name: Upload compiled preprint PDF, .bbl, and source bundle
         uses: actions/upload-artifact@v4
         with:
           name: arxiv-paper-bundle
@@ -65,3 +58,37 @@ jobs:
             paper/main.pdf
             paper/main.bbl
             paper/arxiv-source.tar.gz
+
+  build-rtas-wip-pdf:
+    name: Compile IEEE RTAS 2027 WiP (4-Page Double-Blind IEEEtran)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch IEEEtran class/bst if needed and compile RTAS 2027 WiP
+        run: |
+          set -e
+          mkdir -p paper/rtas_2027_wip
+          curl -fsSL https://mirrors.ctan.org/macros/latex/contrib/IEEEtran/IEEEtran.cls -o paper/rtas_2027_wip/IEEEtran.cls
+          curl -fsSL https://mirrors.ctan.org/macros/latex/contrib/IEEEtran/bibtex/IEEEtran.bst -o paper/rtas_2027_wip/IEEEtran.bst
+          docker run --rm \
+            --volume "${{ github.workspace }}/paper:/data" \
+            --workdir /data/rtas_2027_wip \
+            --entrypoint sh \
+            openjournals/inara:latest \
+            -c "pdflatex -interaction=nonstopmode main.tex && bibtex main && pdflatex -interaction=nonstopmode main.tex && pdflatex -interaction=nonstopmode main.tex && ls -lh main.pdf"
+          PAGES=$(python3 -c "import re; d=open('paper/rtas_2027_wip/main.pdf','rb').read(); m=re.findall(rb'/Type\s*/Page\b', d); print(len(m))")
+          echo "RTAS 2027 WiP PDF page count: ${PAGES}"
+          if [ "${PAGES}" -gt 4 ]; then
+            echo "ERROR: RTAS WiP exceeds 4-page limit (${PAGES} pages)"
+            exit 1
+          fi
+
+      - name: Upload compiled RTAS 2027 WiP PDF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtas-2027-wip-pdf
+          path: |
+            paper/rtas_2027_wip/main.pdf
+            paper/rtas_2027_wip/main.bbl
