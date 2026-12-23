@@ -66,19 +66,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Fetch IEEEtran class/bst if needed and compile RTAS 2027 WiP
+      - name: Install TeX Live packages for IEEEtran
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            texlive-latex-base \
+            texlive-latex-recommended \
+            texlive-latex-extra \
+            texlive-publishers \
+            texlive-fonts-recommended \
+            poppler-utils
+
+      - name: Compile IEEE RTAS 2027 WiP PDF and verify <= 4 pages
         run: |
           set -e
-          mkdir -p paper/rtas_2027_wip
-          curl -fsSL https://mirrors.ctan.org/macros/latex/contrib/IEEEtran/IEEEtran.cls -o paper/rtas_2027_wip/IEEEtran.cls
-          curl -fsSL https://mirrors.ctan.org/macros/latex/contrib/IEEEtran/bibtex/IEEEtran.bst -o paper/rtas_2027_wip/IEEEtran.bst
-          docker run --rm \
-            --volume "${{ github.workspace }}/paper:/data" \
-            --workdir /data/rtas_2027_wip \
-            --entrypoint sh \
-            openjournals/inara:latest \
-            -c "pdflatex -interaction=nonstopmode main.tex && bibtex main && pdflatex -interaction=nonstopmode main.tex && pdflatex -interaction=nonstopmode main.tex && ls -lh main.pdf"
-          PAGES=$(python3 -c "import re; d=open('paper/rtas_2027_wip/main.pdf','rb').read(); m=re.findall(rb'/Type\s*/Page\b', d); print(len(m))")
+          cd paper/rtas_2027_wip
+          pdflatex -interaction=nonstopmode main.tex
+          bibtex main
+          pdflatex -interaction=nonstopmode main.tex
+          pdflatex -interaction=nonstopmode main.tex
+          ls -lh main.pdf
+          PAGES=$(pdfinfo main.pdf | awk '/^Pages:/ {print $2}')
           echo "RTAS 2027 WiP PDF page count: ${PAGES}"
           if [ "${PAGES}" -gt 4 ]; then
             echo "ERROR: RTAS WiP exceeds 4-page limit (${PAGES} pages)"
