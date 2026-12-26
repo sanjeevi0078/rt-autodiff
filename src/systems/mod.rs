@@ -3,10 +3,12 @@
 pub mod cart_pole;
 pub mod neural_policy;
 pub mod quadrotor;
+pub mod quadrotor3d;
 
 pub use cart_pole::{CartPole, CartPoleParams, CartPoleState};
 pub use neural_policy::{NeuralCartPole, POLICY_PARAMS, mlp_policy_eval};
 pub use quadrotor::{PlanarQuadrotor, QuadrotorParams, QuadrotorState};
+pub use quadrotor3d::{Quadrotor3D, Quadrotor3DParams, Quadrotor3DState, Quadrotor3DWeights};
 
 /// Fast, differentiable `sin_cos` helper.
 ///

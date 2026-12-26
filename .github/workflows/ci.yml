@@ -7,45 +7,63 @@ on:
 
 jobs:
   stable-and-nostd:
-    name: Stable tests & #![no_std] check
+    name: Stable tests, #![no_std] & optional nalgebra check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check pure #![no_std]
+      - name: Check pure #![no_std] (zero dependencies)
         run: cargo check --no-default-features
-      - name: Run zero-alloc, iLQR & macro tests on stable
-        run: cargo test --test zero_alloc_and_grad --test ilqr_and_macro
+      - name: Check #![no_std] with optional nalgebra feature
+        run: cargo check --no-default-features --features nalgebra
+      - name: Run zero-alloc, iLQR, ALTRO, 3D Quadrotor & macro tests on stable
+        run: cargo test --features nalgebra --test zero_alloc_and_grad --test ilqr_and_macro --test altro_and_3d_quadrotor
 
   nightly-enzyme-and-baremetal:
-    name: Nightly std::autodiff (Enzyme), binary malloc audit & bare-metal ELF
+    name: Nightly std::autodiff (Enzyme), binary malloc audit, Cortex-M7 & stack sizes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
         with:
-          components: enzyme
-          targets: aarch64-unknown-none
+          components: enzyme, llvm-tools
+          targets: aarch64-unknown-none, thumbv7em-none-eabihf
       - name: Check #![no_std] with std::autodiff
         env:
           RUSTFLAGS: "-Zautodiff=Enable"
         run: cargo +nightly check --no-default-features --features autodiff
-      - name: Run release autodiff tests (incl. binary disassembly _malloc audit)
+      - name: Run release autodiff tests (incl. 4-system binary disassembly _malloc audit)
         env:
           RUSTFLAGS: "-Zautodiff=Enable"
-        run: cargo +nightly test --release --features autodiff --lib --tests -- --nocapture
-      - name: Verify bare-metal aarch64-unknown-none ELF links cleanly (and naive fixed loop fails on malloc)
+        run: cargo +nightly test --release --features autodiff,nalgebra --lib --tests -- --nocapture
+      - name: Verify bare-metal aarch64-unknown-none & ARM Cortex-M7 ELFs + static stack sizes
         working-directory: baremetal_proof
-        env:
-          RUSTFLAGS: "-Zautodiff=Enable"
         run: |
-          cargo +nightly build --release --target aarch64-unknown-none --bin rt_clean
-          if cargo +nightly build --release --target aarch64-unknown-none --bin naive_fails 2>naive_err.txt; then
+          set -e
+          LLVM_BIN="$(dirname "$(rustup +nightly which rustc)")/../lib/rustlib/x86_64-unknown-linux-gnu/bin"
+
+          echo "=== Bare-metal aarch64-unknown-none (v0.3.0 full suite) ==="
+          RUSTFLAGS="-Zautodiff=Enable,NoTT -Z emit-stack-sizes" cargo +nightly build --release --target aarch64-unknown-none --bin rt_clean
+          "$LLVM_BIN/llvm-size" target/aarch64-unknown-none/release/rt_clean
+          "$LLVM_BIN/llvm-readobj" --stack-sizes target/aarch64-unknown-none/release/rt_clean
+
+          echo "=== Bare-metal ARM Cortex-M7 thumbv7em-none-eabihf (v0.3.0 full suite) ==="
+          RUSTFLAGS="-Zautodiff=Enable,NoTT -Z emit-stack-sizes" cargo +nightly build --release --target thumbv7em-none-eabihf --bin rt_clean
+          "$LLVM_BIN/llvm-size" target/thumbv7em-none-eabihf/release/rt_clean
+          "$LLVM_BIN/llvm-readobj" --stack-sizes target/thumbv7em-none-eabihf/release/rt_clean
+
+          echo "=== Verify naive fixed loop fails bare-metal linking (default & attributor) ==="
+          if RUSTFLAGS="-Zautodiff=Enable" cargo +nightly build --release --target aarch64-unknown-none --bin naive_fails 2>naive_err.txt; then
             echo "Expected naive_fails to fail bare-metal linking on undefined malloc!"
             exit 1
           fi
           grep -q "undefined symbol: malloc" naive_err.txt
-          echo "Confirmed: naive_fails hits undefined symbol: malloc while rt_clean links cleanly!"
+          if RUSTFLAGS="-Zautodiff=Enable,NoTT -Zautodiff-post-passes=inferattrs,function(sroa),attributor -Cllvm-args=-max-heap-to-stack-size=4096" cargo +nightly build --release --target aarch64-unknown-none --bin naive_fails 2>naive_attr_err.txt; then
+            echo "Note: attributor promoted naive_fails on this rustc revision!"
+          else
+            grep -q "undefined symbol: malloc" naive_attr_err.txt
+            echo "Confirmed: naive_fails STILL hits undefined symbol: malloc even under attributor heap-to-stack!"
+          fi
       - name: Verify paper Pareto & neural BPTT example compiles
         env:
           RUSTFLAGS: "-Zautodiff=Enable,NoTT"

@@ -15,7 +15,9 @@ use std::hint::black_box;
 
 use rt_autodiff::audit::audit_binary_symbols;
 use rt_autodiff::systems::cart_pole::{CartPoleParams, CartPoleState, cart_pole_rk4_step};
-use rt_autodiff::{CartPole, NeuralCartPole, POLICY_PARAMS, PlanarQuadrotor, StackRolloutEngine};
+use rt_autodiff::{
+    CartPole, NeuralCartPole, POLICY_PARAMS, PlanarQuadrotor, Quadrotor3D, StackRolloutEngine,
+};
 
 #[autodiff_reverse(naive_loop_vjp, Const, Duplicated, Const, Const, Const, Active)]
 #[inline(never)]
@@ -69,6 +71,19 @@ fn binary_disassembly_proves_zero_malloc_in_rt_autodiff_kernels() {
         None,
     ));
 
+    let q3d = Quadrotor3D::default();
+    let x0_3d = [0.0; 12];
+    let u_3d = [[9.81, 0.0, 0.0, 0.0]; 8];
+    let mut g_3d = [[0.0; 4]; 8];
+    let _ = black_box(StackRolloutEngine::<12, 4, 8>::cost_and_grad(
+        &q3d,
+        &x0_3d,
+        &u_3d,
+        0.02,
+        &mut g_3d,
+        None,
+    ));
+
     let ncp = NeuralCartPole::default();
     let theta = [0.05f64; POLICY_PARAMS];
     let mut g_theta = [0.0f64; POLICY_PARAMS];
@@ -109,6 +124,7 @@ fn binary_disassembly_proves_zero_malloc_in_rt_autodiff_kernels() {
     for sym_pat in [
         "cart_pole_step_primal",
         "quadrotor_step_primal",
+        "quadrotor3d_step_primal",
         "neural_cart_pole_step_primal",
     ] {
         let audits = audit_binary_symbols(&exe, sym_pat).expect("audit rt-autodiff kernel");

@@ -6,6 +6,53 @@
 //! - Both fixed-horizon (const-generic) and dynamic-horizon (slice) variants so we can
 //!   audit whether compiler-level `std::autodiff` (Enzyme) emits hidden `@malloc` tape calls.
 
+/// Generic zero-allocation `#![no_std]` 4th-order Runge-Kutta (RK4) step for any
+/// continuous-time ODE `x_dot = f(x, u)`.
+///
+/// Designed for use inside [`crate::define_autodiff_step!`] so users only need to write
+/// the continuous dynamics `f(x, u)` without hand-coding RK4 boilerplate.
+#[inline(always)]
+pub fn rk4_step<const S: usize, const U: usize, F>(
+    x: &[f64; S],
+    u: &[f64; U],
+    dt: f64,
+    deriv: F,
+) -> [f64; S]
+where
+    F: Fn(&[f64; S], &[f64; U]) -> [f64; S],
+{
+    let k1 = deriv(x, u);
+    let mut s2 = [0.0f64; S];
+    let mut i = 0;
+    while i < S {
+        s2[i] = x[i] + 0.5 * dt * k1[i];
+        i += 1;
+    }
+    let k2 = deriv(&s2, u);
+    let mut s3 = [0.0f64; S];
+    let mut i = 0;
+    while i < S {
+        s3[i] = x[i] + 0.5 * dt * k2[i];
+        i += 1;
+    }
+    let k3 = deriv(&s3, u);
+    let mut s4 = [0.0f64; S];
+    let mut i = 0;
+    while i < S {
+        s4[i] = x[i] + dt * k3[i];
+        i += 1;
+    }
+    let k4 = deriv(&s4, u);
+    let dt6 = dt / 6.0;
+    let mut out = [0.0f64; S];
+    let mut i = 0;
+    while i < S {
+        out[i] = x[i] + dt6 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+        i += 1;
+    }
+    out
+}
+
 /// State of a nonlinear cart-pole system: `[x, x_dot, theta, theta_dot]`.
 pub type CartPoleState = [f64; 4];
 

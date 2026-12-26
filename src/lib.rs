@@ -17,6 +17,7 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(feature = "autodiff", feature(autodiff))]
 
+pub mod altro;
 pub mod dynamics;
 pub mod engine;
 pub mod ilqr;
@@ -25,11 +26,19 @@ pub mod mpc;
 pub mod systems;
 pub mod traits;
 
+#[cfg(feature = "nalgebra")]
+pub mod interop;
+
 #[cfg(feature = "std")]
 pub mod audit;
 
+pub use altro::{AltroConfig, AltroResult, CylinderObstacle, InequalityConstraint, solve_altro};
+pub use dynamics::rk4_step;
 pub use engine::{RevolveCheckpointEngine, StackRolloutEngine};
 pub use ilqr::{IlqrConfig, IlqrResult, QuadraticCostHessian, linearize_step, solve_ilqr};
 pub use mpc::{MpcConfig, MpcSolveStats, solve_mpc_revolve, solve_mpc_stack, warm_start_shift};
-pub use systems::{CartPole, NeuralCartPole, POLICY_PARAMS, PlanarQuadrotor};
+pub use systems::{
+    CartPole, NeuralCartPole, POLICY_PARAMS, PlanarQuadrotor, Quadrotor3D, Quadrotor3DParams,
+    Quadrotor3DState, Quadrotor3DWeights,
+};
 pub use traits::{DifferentiableSystem, ReverseReport};

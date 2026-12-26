@@ -1,13 +1,13 @@
 [package]
 name = "rt-autodiff"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 authors = ["Sanjeevi Uthchav <sanjeevi0078@users.noreply.github.com>"]
-description = "Provably zero-allocation, #![no_std] compiler-level reverse-mode autodiff (std::autodiff / Revolve) and real-time MPC for robotics and control"
+description = "Provably zero-allocation, #![no_std] compiler-level reverse-mode autodiff (std::autodiff / Revolve), iLQR, and ALTRO for real-time robotics"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/sanjeevi0078/rt-autodiff"
 readme = "README.md"
-keywords = ["autodiff", "no-std", "robotics", "mpc", "real-time"]
+keywords = ["autodiff", "no-std", "robotics", "ilqr", "real-time"]
 categories = ["no-std", "science::robotics", "algorithms", "embedded"]
 exclude = ["baremetal_proof/*", "paper/*", "UPSTREAM_RUSTC_ISSUE.md"]
 
@@ -15,6 +15,10 @@ exclude = ["baremetal_proof/*", "paper/*", "UPSTREAM_RUSTC_ISSUE.md"]
 default = ["std"]
 std = []
 autodiff = []
+nalgebra = ["dep:nalgebra"]
+
+[dependencies]
+nalgebra = { version = "0.34", default-features = false, optional = true }
 
 [profile.release]
 opt-level = 3
