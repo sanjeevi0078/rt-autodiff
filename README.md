@@ -1,4 +1,8 @@
-# `rt-autodiff`
+<img src="https://raw.githubusercontent.com/sanjeevi0078/rt-autodiff/main/docs/assets/hero.svg" width="100%" alt="Rust counted zero allocations. The binary had four mallocs. rt-autodiff has none, checked by disassembly.">
+
+# rt-autodiff
+
+**Exact gradients and trajectory optimisation for robot controllers, in `#![no_std]` Rust that never touches the heap.**
 
 [![Crates.io](https://img.shields.io/crates/v/rt-autodiff.svg)](https://crates.io/crates/rt-autodiff)
 [![Docs.rs](https://docs.rs/rt-autodiff/badge.svg)](https://docs.rs/rt-autodiff)
@@ -6,7 +10,22 @@
 [![CI](https://github.com/sanjeevi0078/rt-autodiff/actions/workflows/ci.yml/badge.svg)](https://github.com/sanjeevi0078/rt-autodiff/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-teal.svg)](#license)
 
-**Provably zero-allocation, `#![no_std]` compiler-level reverse-mode automatic differentiation, Revolve checkpointing, iLQR, and ALTRO obstacle-avoidance trajectory optimization for real-time robotics and embedded control in Rust.**
+A flight controller has about a millisecond to decide its next move, on a chip with no operating system and no heap. rt-autodiff computes the gradients it needs in fixed stack memory, and its tests disassemble the compiled binary to prove no `malloc` slipped in.
+
+| | |
+|---|---|
+| **6.4× to 7.1×** faster | than `ad_trait` reverse mode, horizons 16 to 128 |
+| **320 bytes** | to differentiate 512 nonlinear RK4 steps (51× less than storing them all) |
+| **0** | heap allocations and 0 `malloc` calls in the final binary |
+| **2** | bare-metal targets that link cleanly: `aarch64` and ARM Cortex-M7 |
+
+<sub>Measured on an Apple M2 with nightly Rust. Full tables, percentiles and method are <a href="#benchmarks--paper-figures-apple-m2-rustc-11030-nightly-lto--fat">below</a>.</sub>
+
+[The discovery](#the-compiler-discovery-that-motivated-rt-autodiff) · [Quick start](#quick-start) · [Bring your own robot](#bring-your-own-robot-define_autodiff_step--rk4_step) · [Blog post](https://github.com/sanjeevi0078/rt-autodiff/blob/main/BLOG_POST.md) · [Preprint](https://doi.org/10.5281/zenodo.25525336)
+
+<details>
+<summary><b>Everything it includes (v0.3.0)</b></summary>
+<br>
 
 * **Upstream Rust & LLVM Enzyme Impact:** [`rust-lang/rust#168037`](https://github.com/rust-lang/rust/issues/168037) → spawned [`EnzymeAD/Enzyme#4288`](https://github.com/EnzymeAD/Enzyme/issues/4288), [`#4289`](https://github.com/EnzymeAD/Enzyme/issues/4289), draft PR [`rust-lang/rust#168091`](https://github.com/rust-lang/rust/pull/168091), and the `#wg-autodiff > allocator` Zulip design thread.
 * **Zero default runtime dependencies** (pure `#![no_std]` core; optional `nalgebra` interop via `--features nalgebra`).
@@ -16,6 +35,8 @@
 * **Ergonomic `define_autodiff_step!` macro & `rk4_step` helper:** Define any custom `#![no_std]` dynamical system in ~15 lines of plain Rust and get zero-`_malloc` Enzyme step-VJPs, Revolve, iLQR, and ALTRO (with automatic stable-Rust fallback).
 * **6.4× – 7.1× faster** than [`ad_trait`](https://crates.io/crates/ad_trait) ReverseAD and **5.0× – 46.7× faster** than `ad_trait` ForwardAD (`adfn<4>`) across horizons `N = 16..128`.
 * **Iterative `#![no_std]` Griewank Binomial (Revolve) Checkpointing** — differentiates `N = 512` nonlinear RK4 steps inside **160–320 bytes of fixed stack SRAM** (`51× – 102×` smaller) with `< 1e-13` gradient agreement and zero recursion.
+
+</details>
 
 ---
 
